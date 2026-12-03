@@ -1,0 +1,11 @@
+# 忽略 IDEA 配置
+**/.idea/
+*.iml
+
+# 忽略编译输出 (重点！你看你截图里有很多 target 下的 class 文件)
+**/target/
+**/out/
+
+# 忽略本地配置文件
+**/application.yaml
+**/application.yml
