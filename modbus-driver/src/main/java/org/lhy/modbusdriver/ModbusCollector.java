@@ -82,7 +82,7 @@ public class ModbusCollector implements CommandLineRunner {
                 }
 
                 try {
-                    Thread.sleep(2000);
+                    Thread.sleep(5000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }

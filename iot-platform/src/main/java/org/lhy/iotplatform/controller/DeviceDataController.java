@@ -1,0 +1,27 @@
+package org.lhy.iotplatform.controller;
+
+import lombok.RequiredArgsConstructor;
+import org.lhy.iotplatform.entity.DeviceData;
+import org.lhy.iotplatform.service.DeviceDataService;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/devices")
+@RequiredArgsConstructor
+public class DeviceDataController {
+
+    private final DeviceDataService deviceDataService;   // 依赖接口，不依赖实现
+
+    @GetMapping("/{deviceId}/data")
+    public List<DeviceData> latest(
+            @PathVariable String deviceId,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
+            @RequestParam(defaultValue = "100") int limit) {
+        return deviceDataService.getRecentData(deviceId, from, to, limit);
+    }
+}

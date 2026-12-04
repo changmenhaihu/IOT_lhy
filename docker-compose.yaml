@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  # 1. MQTT 消息服务器
+  emqx:
+    image: emqx/emqx:latest
+    container_name: my-emqx
+    ports:
+      - "1883:1883"
+      - "18083:18083"
+
+  # 2. MySQL 数据库（注意端口映射改成了 3307，避开你本地的旧服务）
+  mysql:
+    image: mysql:8.0
+    container_name: my-mysql
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      TZ: Asia/Shanghai
+    # 加上这句，你可以把初始化 SQL 脚本放进去，启动时自动建库建表
+    # volumes:
+    #   - ./docker/mysql-init:/docker-entrypoint-initdb.d
+
+    # 3. Modbus 模拟器 (使用 oitc/modbus-server 镜像)
+  modbus-sim:
+    image: oitc/modbus-server:latest
+    container_name: my-modbus-sim
+    ports:
+      - "1502:5020"  # 容器内部端口通常是 5020，映射到本机 1502
+    restart: always
