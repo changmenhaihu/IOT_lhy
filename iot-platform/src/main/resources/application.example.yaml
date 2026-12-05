@@ -1,0 +1,14 @@
+# 复制为 application.yaml 后使用；该示例文件不会被 Spring Boot 自动加载
+spring:
+  application:
+    name: iot-platform
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/iot_platform?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true
+    username: root
+    password: ${MYSQL_ROOT_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
