@@ -1,54 +1,83 @@
-package org.lhy.iotplatform.controller; // 注意这里变成了小写的 controller
+package org.lhy.iotplatform.controller;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.iotplatform.config.MqttProperties;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
+
+@Slf4j
 @RestController
 @RequestMapping("/api")
+@RequiredArgsConstructor
 public class ControlController {
+
+    private final MqttProperties mqttProperties;
 
     private MqttClient client;
 
     @PostConstruct
     public void init() {
-        System.out.println("🎤 [Platform] 1. 开始执行 ControlController 的 init 方法...");
+        log.info("初始化 MQTT 控制指令发布端...");
         try {
-            // 加上时间戳，防止客户端ID冲突
-            String clientId = "platform-publisher-" + System.currentTimeMillis();
-            client = new MqttClient("tcp://localhost:1883", clientId, new MemoryPersistence());
+            String clientId = mqttProperties.getPublisherClientIdPrefix() + System.currentTimeMillis();
+            client = new MqttClient(mqttProperties.getBrokerUrl(), clientId, new MemoryPersistence());
             MqttConnectOptions options = new MqttConnectOptions();
             options.setAutomaticReconnect(true);
-
-            System.out.println("🎤 [Platform] 2. 尝试连接 EMQX...");
             client.connect(options);
-            System.out.println("🎤 [Platform] 3. MQTT 发布者连接成功！");
-
+            log.info("MQTT 发布端连接成功 broker={}", mqttProperties.getBrokerUrl());
         } catch (Exception e) {
-            System.err.println("❌ [Platform] MQTT 发布者连接失败: " + e.getMessage());
+            log.error("MQTT 发布端连接失败", e);
         }
     }
 
     @PostMapping("/control")
-    public String sendCommand(@RequestParam int value){
-        System.out.println("🎤 [Platform] 收到 HTTP 请求，指令值: " + value);
+    public String sendCommand(@RequestParam int value) {
+        log.info("收到控制请求 value={}", value);
 
         if (client == null || !client.isConnected()) {
             return "发送失败：MQTT 客户端未连接！请检查启动日志。";
         }
 
         try {
-            String payload = String.valueOf(value);
-            client.publish("device/sim-01/cmd", payload.getBytes(), 1, false);
-            System.out.println("🎤 [Platform] MQTT 指令下发成功: " + value);
+            byte[] payload = String.valueOf(value).getBytes(StandardCharsets.UTF_8);
+            client.publish(mqttProperties.getCommandTopic(), payload, mqttProperties.getQos(), false);
+            log.info("控制指令下发成功 topic={} value={}", mqttProperties.getCommandTopic(), value);
             return "发送指令成功: " + value;
-        } catch (Exception e){
+        } catch (Exception e) {
+            log.error("控制指令下发失败 value={}", value, e);
             return "发送失败: " + e.getMessage();
+        }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        if (client == null) {
+            return;
+        }
+        try {
+            if (client.isConnected()) {
+                client.disconnect();
+            }
+            log.info("MQTT 发布端已断开");
+        } catch (MqttException e) {
+            log.warn("MQTT 发布端断开失败", e);
+        } finally {
+            try {
+                client.close();
+            } catch (MqttException e) {
+                log.warn("MQTT 发布端关闭失败", e);
+            }
         }
     }
 }

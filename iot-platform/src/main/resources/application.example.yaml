@@ -12,3 +12,20 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+iot:
+  mqtt:
+    broker-url: tcp://localhost:1883
+    subscriber-client-id: iot-platform-sub
+    publisher-client-id-prefix: platform-publisher-
+    data-topic: device/sim-01/data
+    command-topic: device/sim-01/cmd
+    qos: 1
+  ingest:
+    batch-size: 100
+    flush-interval-ms: 500
+    retry-base-backoff-ms: 1000
+    retry-max-backoff-ms: 30000
+    record-max-attempts: 3
+    queue-capacity: 10000
+    dead-letter-dir: data/dead-letter

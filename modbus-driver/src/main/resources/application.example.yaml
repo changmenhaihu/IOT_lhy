@@ -1,5 +1,20 @@
 # 复制为 application.yaml 后使用；该示例文件不会被 Spring Boot 自动加载
-# Modbus 与 MQTT 连接参数当前硬编码在 ModbusCollector.java 中
 spring:
   application:
     name: modbus-driver
+
+iot:
+  modbus:
+    host: 127.0.0.1
+    port: 1502
+    slave-id: 1
+    start-address: 0
+    register-count: 10
+    poll-interval-ms: 5000
+  mqtt:
+    broker-url: tcp://localhost:1883
+    client-id: modbus-driver-01
+    data-topic: device/sim-01/data
+    command-topic: device/sim-01/cmd
+    device-id: sim-01
+    qos: 1

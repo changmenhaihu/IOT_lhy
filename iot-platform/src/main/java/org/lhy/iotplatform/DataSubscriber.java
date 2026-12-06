@@ -1,26 +1,34 @@
 package org.lhy.iotplatform;
 
-
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.iotplatform.config.MqttProperties;
 import org.lhy.iotplatform.service.DeviceDataService;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.CountDownLatch;
+import java.nio.charset.StandardCharsets;
 
+@Slf4j
 @RequiredArgsConstructor
 @Component
 public class DataSubscriber implements CommandLineRunner {
+
     private final DeviceDataService deviceDataService;
+    private final MqttProperties mqttProperties;
+
+    private MqttClient client;
+
     @Override
     public void run(String... args) throws Exception {
-        // 1. 建立 MQTT 连接 (作为订阅者)
-        MqttClient client = new MqttClient(
-                "tcp://localhost:1883",
-                "iot-platform-sub",
+        client = new MqttClient(
+                mqttProperties.getBrokerUrl(),
+                mqttProperties.getSubscriberClientId(),
                 new MemoryPersistence()
         );
 
@@ -29,21 +37,35 @@ public class DataSubscriber implements CommandLineRunner {
         options.setCleanSession(false);
 
         client.connect(options);
-        System.out.println("✅ [Platform] MQTT 已连接至 EMQX");
+        log.info("MQTT 订阅端已连接 broker={}", mqttProperties.getBrokerUrl());
 
-
-        // 2. 订阅 Driver 发来的数据主题
-        String topic = "device/sim-01/data";
-        client.subscribe(topic, (t, message) -> {
-            String payload = new String(message.getPayload());
-            // 这里先简单打印，下一步我们会把它存入 MySQL
-            System.out.println("📥 [Platform] 收到来自 " + t + " 的数据: " + payload);
-            // 交给你之前写好的链路：解析 → 队列 → 批量入库
+        String topic = mqttProperties.getDataTopic();
+        client.subscribe(topic, mqttProperties.getQos(), (t, message) -> {
+            String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
+            log.info("收到数据 topic={} payload={}", t, payload);
             deviceDataService.onMessage(payload);
         });
-        System.out.println("👂 [Platform] 已订阅 " + topic + "，等待数据...");
+        log.info("已订阅 {}，等待数据", topic);
+    }
 
-        // 阻塞主线程
-        new CountDownLatch(1).await();
+    @PreDestroy
+    public void shutdown() {
+        if (client == null) {
+            return;
+        }
+        try {
+            if (client.isConnected()) {
+                client.disconnect();
+            }
+            log.info("MQTT 订阅端已断开");
+        } catch (MqttException e) {
+            log.warn("MQTT 订阅端断开失败", e);
+        } finally {
+            try {
+                client.close();
+            } catch (MqttException e) {
+                log.warn("MQTT 订阅端关闭失败", e);
+            }
+        }
     }
 }

@@ -44,6 +44,8 @@ flowchart LR
 - Modbus TCP 保持寄存器采集与写入
 - MQTT QoS 1 消息上报与指令下发，`cleanSession=false` 保留会话订阅
 - 内存队列削峰 + 定时批量入库（500ms / 100 条）
+- 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
+- 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
 - 半双工通道保护：`ReentrantLock` 保证采集与写入串行执行
 
@@ -141,6 +143,8 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数与入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）。所有参数均提供了与原硬编码值一致的默认值，本地 `application.yaml` 不写这些配置也可以正常启动。
+
 ### 4. 启动应用
 
 ```bash
@@ -205,22 +209,28 @@ curl "http://localhost:8080/api/devices/sim-01/data?from=2026-12-05T00:00:00Z&to
 - **削峰填谷**：MQTT 回调只做解析与入队，`ConcurrentLinkedQueue` 缓冲突发数据，`@Scheduled` 定时批量落库，配合 JDBC `rewriteBatchedStatements=true` 降低数据库写入压力。
 - **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令回调共用 `ReentrantLock`，避免读写交错导致响应错乱。
 - **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）。
+- **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
+- **优雅停机**：平台侧 MQTT 发布/订阅客户端与驱动侧 MQTT、Modbus 连接及采集线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
 
 ## 已知限制与后续规划
 
 当前版本定位为可运行的最小闭环，尚存在以下限制：
 
-- 仅支持单设备、单指标，设备编号、从站 ID、寄存器地址与 MQTT 地址均硬编码；
+- **单设备单指标**：设备编号、从站 ID、寄存器地址、MQTT 地址与主题均已支持配置，但采集任务本身仍只支持一个设备与一个指标；
 - 未实现设备管理、在线状态、指令 ACK 与重试、告警与鉴权；
-- 批量入库失败时，当前批次数据没有重试与补偿机制；
+- 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
+- 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 仅包含上下文加载测试，缺少业务单元测试与集成测试。
 
 后续规划：
 
-- [ ] 配置外部化（`@ConfigurationProperties` + 环境变量），支持多设备与多采集任务
+- [x] 连接参数外部化（`@ConfigurationProperties`，默认值与原有行为一致）
+- [x] 入库失败降级：指数退避重试、逐条隔离与本地死信
+- [ ] 设备与采集任务管理，支持多设备、多寄存器
 - [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
 - [ ] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
+- [ ] 死信数据重放与管理接口
 - [ ] OpenAPI 接口文档、JWT 鉴权、统一异常处理
 - [ ] 单元测试与 Testcontainers 集成测试、GitHub Actions CI
 

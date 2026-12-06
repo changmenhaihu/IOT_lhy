@@ -3,92 +3,162 @@ package org.lhy.modbusdriver;
 import com.intelligt.modbus.jlibmodbus.master.ModbusMaster;
 import com.intelligt.modbus.jlibmodbus.master.ModbusMasterFactory;
 import com.intelligt.modbus.jlibmodbus.tcp.TcpParameters;
+import jakarta.annotation.PreDestroy;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.modbusdriver.config.ModbusProperties;
+import org.lhy.modbusdriver.config.MqttProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+
 @Component
 public class ModbusCollector implements CommandLineRunner {
 
-    @Override
-    public void run(String... args) throws  Exception{
-        //1,建立Modbus连接
-        TcpParameters tcp = new TcpParameters();
-        tcp.setHost(InetAddress.getByName("127.0.0.1"));
-        tcp.setPort(1502);
-        ModbusMaster master = ModbusMasterFactory.createModbusMasterTCP(tcp);
-        master.connect();
+    private static final Logger log = LoggerFactory.getLogger(ModbusCollector.class);
 
-        //2,建立MQTT连接
-        MqttClient mqttClient =
-                new MqttClient("tcp://localhost:1883","modbus-driver-01",new MemoryPersistence());
+    private final ModbusProperties modbusProperties;
+    private final MqttProperties mqttProperties;
+    private final ReentrantLock channelLock = new ReentrantLock();
+
+    private volatile boolean running = true;
+    private ModbusMaster master;
+    private MqttClient mqttClient;
+    private Thread collectThread;
+
+    public ModbusCollector(ModbusProperties modbusProperties, MqttProperties mqttProperties) {
+        this.modbusProperties = modbusProperties;
+        this.mqttProperties = mqttProperties;
+    }
+
+    @Override
+    public void run(String... args) throws Exception {
+        TcpParameters tcp = new TcpParameters();
+        tcp.setHost(InetAddress.getByName(modbusProperties.getHost()));
+        tcp.setPort(modbusProperties.getPort());
+        master = ModbusMasterFactory.createModbusMasterTCP(tcp);
+        master.connect();
+        log.info("Modbus 已连接 {}:{}", modbusProperties.getHost(), modbusProperties.getPort());
+
+        mqttClient = new MqttClient(
+                mqttProperties.getBrokerUrl(),
+                mqttProperties.getClientId(),
+                new MemoryPersistence()
+        );
         MqttConnectOptions options = new MqttConnectOptions();
         options.setAutomaticReconnect(true);
         mqttClient.connect(options);
+        log.info("MQTT 已连接 broker={}", mqttProperties.getBrokerUrl());
 
-        //3,创建通道锁（RS485半双工总线保护
-        ReentrantLock channellock = new ReentrantLock();
-        System.out.println("驱动进程启动，开始采集...");
-
-        //订阅iot-platform发来的指令
-        mqttClient.subscribe("device/sim-01/cmd",((topic, message) -> {
-            String payload = new String(message.getPayload(),StandardCharsets.UTF_8);
-            System.out.println("[Driver]收到控制指令："+payload);
-
+        mqttClient.subscribe(mqttProperties.getCommandTopic(), mqttProperties.getQos(), (topic, message) -> {
+            if (!running) {
+                return;
+            }
+            String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
+            log.info("收到控制指令: {}", payload);
             try {
                 int newValue = Integer.parseInt(payload.trim());
-
-                channellock.lock();//加锁
+                channelLock.lock();
                 try {
-                    //向从站ID=1 地址=0 的寄存器写入新值
-                    master.writeSingleRegister(1,0,newValue);
-                    System.out.println("[Driver]成功写入寄存器 值变为:"+newValue);
-                }finally {
-                    channellock.unlock(); //释放锁
+                    master.writeSingleRegister(
+                            modbusProperties.getSlaveId(),
+                            modbusProperties.getStartAddress(),
+                            newValue);
+                    log.info("写入寄存器成功 value={}", newValue);
+                } finally {
+                    channelLock.unlock();
                 }
-            }catch (Exception e){
-                System.out.println("× [Driver]写入寄存器失败："+e.getMessage());
+            } catch (Exception e) {
+                log.error("写入寄存器失败: {}", e.getMessage());
             }
-        }));
+        });
 
-        System.out.println("驱动进程启动，开始采集 ....");
-        //开启一个死循环 每2秒采集一次发给MQTT
-        new Thread(()->{
-            while (true) {
-                //获取总线锁
-                channellock.lock();
+        collectThread = new Thread(this::collectLoop, "modbus-collector");
+        collectThread.start();
+        log.info("采集线程已启动，周期 {} ms", modbusProperties.getPollIntervalMs());
+    }
 
-                try {
-                    //读取十个寄存器
-                    int[] registers = master.readHoldingRegisters(1,0,10);
-
-                    //简单拼接成JSON格式
-                    String json = String.format("{\"deviceId\":\"sim-01\",\"value\":%d}", registers[0]);
-
-                    //发布到MQTT
-                    mqttClient.publish("device/sim-01/data",json.getBytes(StandardCharsets.UTF_8),1,false);
-
-                    System.out.println("已发送至MQTT："+json);
-                }catch (Exception e){
-                    System.err.println("采集异常："+e.getMessage());
-                }finally {
-                    channellock.unlock();
-                }
-
-                try {
-                    Thread.sleep(5000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+    private void collectLoop() {
+        while (running && !Thread.currentThread().isInterrupted()) {
+            channelLock.lock();
+            try {
+                int[] registers = master.readHoldingRegisters(
+                        modbusProperties.getSlaveId(),
+                        modbusProperties.getStartAddress(),
+                        modbusProperties.getRegisterCount());
+                String json = String.format("{\"deviceId\":\"%s\",\"value\":%d}",
+                        mqttProperties.getDeviceId(), registers[0]);
+                mqttClient.publish(
+                        mqttProperties.getDataTopic(),
+                        json.getBytes(StandardCharsets.UTF_8),
+                        mqttProperties.getQos(),
+                        false);
+                log.info("已上报数据: {}", json);
+            } catch (Exception e) {
+                log.error("采集异常: {}", e.getMessage());
+            } finally {
+                channelLock.unlock();
             }
-        }).start();
 
-        new CountDownLatch(1).await();
+            try {
+                Thread.sleep(modbusProperties.getPollIntervalMs());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        log.info("采集线程已停止");
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        running = false;
+        if (collectThread != null) {
+            collectThread.interrupt();
+            try {
+                collectThread.join(3000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (mqttClient != null) {
+            try {
+                if (mqttClient.isConnected()) {
+                    mqttClient.disconnect();
+                }
+                mqttClient.close();
+                log.info("MQTT 连接已关闭");
+            } catch (MqttException e) {
+                log.warn("关闭 MQTT 连接失败", e);
+            }
+        }
+        if (master != null) {
+            boolean locked = false;
+            try {
+                locked = channelLock.tryLock(3, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (locked) {
+                try {
+                    master.disconnect();
+                    log.info("Modbus 连接已关闭");
+                } catch (Exception e) {
+                    log.warn("关闭 Modbus 连接失败", e);
+                } finally {
+                    channelLock.unlock();
+                }
+            } else {
+                log.warn("采集线程仍在占用 Modbus 通道，跳过断开");
+            }
+        }
     }
 }
