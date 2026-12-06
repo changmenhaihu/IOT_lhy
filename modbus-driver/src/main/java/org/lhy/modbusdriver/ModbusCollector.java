@@ -24,6 +24,8 @@ import java.util.concurrent.locks.ReentrantLock;
 public class ModbusCollector implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ModbusCollector.class);
+    private static final long COLLECTOR_JOIN_TIMEOUT_MS = 6000;
+    private static final long MODBUS_LOCK_TIMEOUT_SECONDS = 3;
 
     private final ModbusProperties modbusProperties;
     private final MqttProperties mqttProperties;
@@ -82,6 +84,7 @@ public class ModbusCollector implements CommandLineRunner {
         });
 
         collectThread = new Thread(this::collectLoop, "modbus-collector");
+        collectThread.setDaemon(true);
         collectThread.start();
         log.info("采集线程已启动，周期 {} ms", modbusProperties.getPollIntervalMs());
     }
@@ -124,7 +127,10 @@ public class ModbusCollector implements CommandLineRunner {
         if (collectThread != null) {
             collectThread.interrupt();
             try {
-                collectThread.join(3000);
+                collectThread.join(COLLECTOR_JOIN_TIMEOUT_MS);
+                if (collectThread.isAlive()) {
+                    log.warn("采集线程未在 {} ms 内退出，可能阻塞在网络读取", COLLECTOR_JOIN_TIMEOUT_MS);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -143,7 +149,7 @@ public class ModbusCollector implements CommandLineRunner {
         if (master != null) {
             boolean locked = false;
             try {
-                locked = channelLock.tryLock(3, TimeUnit.SECONDS);
+                locked = channelLock.tryLock(MODBUS_LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -157,7 +163,8 @@ public class ModbusCollector implements CommandLineRunner {
                     channelLock.unlock();
                 }
             } else {
-                log.warn("采集线程仍在占用 Modbus 通道，跳过断开");
+                log.warn("获取锁超时，放弃断开 Modbus 模拟器连接（等待 {} 秒）；采集线程可能因网络异常阻塞",
+                        MODBUS_LOCK_TIMEOUT_SECONDS);
             }
         }
     }
