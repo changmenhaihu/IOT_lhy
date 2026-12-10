@@ -4,17 +4,16 @@ spring:
     name: modbus-driver
 
 iot:
-  modbus:
-    host: 127.0.0.1
-    port: 1502
-    slave-id: 1
-    start-address: 0
-    register-count: 10
-    poll-interval-ms: 5000
+  collector:
+    config-url: http://localhost:8080/api/collector/config
+    refresh-interval-ms: 30000
+    request-timeout-ms: 3000
+    device-lock-wait-ms: 1000
+    scheduler-pool-size: 4
+    shutdown-join-timeout-ms: 6000
+    reconnect-base-backoff-ms: 1000
+    reconnect-max-backoff-ms: 30000
   mqtt:
     broker-url: tcp://localhost:1883
     client-id: modbus-driver-01
-    data-topic: device/sim-01/data
-    command-topic: device/sim-01/cmd
-    device-id: sim-01
     qos: 1
