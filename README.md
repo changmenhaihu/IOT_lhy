@@ -108,6 +108,8 @@ docker compose up -d
 | MySQL | `my-mysql` | 3307 | 数据库（映射自容器 3306） |
 | Modbus 模拟器 | `my-modbus-sim` | 1502 | Modbus TCP 从站（映射自容器 5020） |
 
+MySQL 数据保存在 Compose 命名卷 `iot-project_mysql-data` 中，`docker compose down` 不会删除数据；如需连同数据一起清理，使用 `docker compose down -v`。
+
 EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / `public`。
 
 ### 2. 初始化数据库
