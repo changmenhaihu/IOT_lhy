@@ -13,6 +13,7 @@ public class DeviceData {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String deviceId;
+    private String pointKey;
     private Double metricValue;
     private LocalDateTime receivedAt;
 

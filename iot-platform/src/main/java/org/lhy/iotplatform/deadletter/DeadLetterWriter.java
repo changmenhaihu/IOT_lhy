@@ -33,6 +33,7 @@ public class DeadLetterWriter {
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("deviceId", data.getDeviceId());
+            payload.put("pointKey", data.getPointKey());
             payload.put("metricValue", data.getMetricValue());
             payload.put("receivedAt", data.getReceivedAt());
 

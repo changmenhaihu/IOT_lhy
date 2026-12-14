@@ -6,6 +6,7 @@ import org.lhy.iotplatform.dto.DeviceDataDto;
 
 public final class DeviceDataConvert {
 
+    private static final String DEFAULT_POINT_KEY = "value";
 
     private DeviceDataConvert() {}   // 工具类禁止实例化
 
@@ -13,6 +14,9 @@ public final class DeviceDataConvert {
     public static DeviceData toEntity(DeviceDataDto dto) {
         DeviceData data = new DeviceData();
         data.setDeviceId(dto.getDeviceId());
+        String pointKey = dto.getPointKey();
+        data.setPointKey(pointKey == null || pointKey.isBlank()
+                ? DEFAULT_POINT_KEY : pointKey.trim());
         data.setMetricValue(dto.getValue());
         return data;
     }

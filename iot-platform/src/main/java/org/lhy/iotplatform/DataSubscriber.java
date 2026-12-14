@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 @Component
 public class DataSubscriber implements CommandLineRunner {
 
+    private static final String LEGACY_DATA_TOPIC = "device/sim-01/data";
+
     private final DeviceDataService deviceDataService;
     private final MqttProperties mqttProperties;
 
@@ -39,6 +41,8 @@ public class DataSubscriber implements CommandLineRunner {
         client.connect(options);
         log.info("MQTT 订阅端已连接 broker={}", mqttProperties.getBrokerUrl());
 
+        unsubscribeLegacyDataTopic();
+
         String topic = mqttProperties.getDataTopic();
         client.subscribe(topic, mqttProperties.getQos(), (t, message) -> {
             String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
@@ -46,6 +50,15 @@ public class DataSubscriber implements CommandLineRunner {
             deviceDataService.onMessage(payload);
         });
         log.info("已订阅 {}，等待数据", topic);
+    }
+
+    private void unsubscribeLegacyDataTopic() {
+        try {
+            // 持久会话会保留旧版固定订阅，先清理避免与通配订阅重复投递
+            client.unsubscribe(LEGACY_DATA_TOPIC);
+        } catch (MqttException e) {
+            log.debug("清理旧数据订阅失败 topic={}: {}", LEGACY_DATA_TOPIC, e.toString());
+        }
     }
 
     @PreDestroy
