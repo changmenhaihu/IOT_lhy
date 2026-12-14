@@ -3,7 +3,7 @@ package org.lhy.iotplatform.dto.collector;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-
+//快照  结构是CollectorConfigResponse包含下面三个
 public record CollectorConfigResponse(
         String version,
         Instant generatedAt,

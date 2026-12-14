@@ -32,7 +32,7 @@ public class DeviceConnectionManager {
 
     public <T> AccessResult<T> execute(DeviceConfig device, ModbusAction<T> action) throws Exception {
         DeviceSession session = sessions.computeIfAbsent(device.deviceId(), DeviceSession::new);
-        boolean locked = false;
+        boolean locked;
         try {
             locked = session.lock.tryLock(properties.getDeviceLockWaitMs(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {

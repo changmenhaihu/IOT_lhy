@@ -2,6 +2,7 @@ package org.lhy.modbusdriver.collector;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
@@ -28,14 +29,11 @@ public class MqttGateway {
     private final MqttProperties mqttProperties;
     private final ObjectMapper objectMapper;
 
+    @Setter
     private volatile CommandHandler commandHandler;
     private volatile MqttClient client;
     private volatile boolean closed;
     private volatile long lastPublishWarnAt;
-
-    public void setCommandHandler(CommandHandler commandHandler) {
-        this.commandHandler = commandHandler;
-    }
 
     public void connect() throws MqttException {
         closed = false;
@@ -122,13 +120,12 @@ public class MqttGateway {
             }
         } catch (MqttException e) {
             log.warn("断开 MQTT 连接失败", e);
-        } finally {
-            try {
-                current.close();
-                log.info("MQTT 连接已关闭");
-            } catch (MqttException e) {
-                log.warn("关闭 MQTT 连接失败", e);
-            }
+        }
+        try {
+            current.close();
+            log.info("MQTT 连接已关闭");
+        } catch (MqttException e) {
+            log.warn("关闭 MQTT 连接失败", e);
         }
     }
 

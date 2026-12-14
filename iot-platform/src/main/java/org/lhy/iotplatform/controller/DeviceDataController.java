@@ -15,7 +15,7 @@ import java.util.List;
 public class DeviceDataController {
 
     private final DeviceDataService deviceDataService;   // 依赖接口，不依赖实现
-
+    //查询接口
     @GetMapping("/{deviceId}/data")
     public List<DeviceData> latest(
             @PathVariable String deviceId,

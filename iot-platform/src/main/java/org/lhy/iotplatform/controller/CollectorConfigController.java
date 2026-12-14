@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CollectorConfigController {
 
     private final CollectorConfigService collectorConfigService;
-
+    //获取快照
     @GetMapping("/config")
     public CollectorConfigResponse config() {
         return collectorConfigService.getSnapshot();

@@ -1,5 +1,6 @@
 package org.lhy.modbusdriver.collector;
 
+import lombok.Getter;
 import org.lhy.modbusdriver.dto.collector.CollectorConfigResponse;
 
 import java.util.List;
@@ -15,6 +16,7 @@ public class TaskRuntime {
     private final String signature;
     private final long generation;
     private final ReentrantLock runLock = new ReentrantLock();
+    @Getter
     private volatile boolean active = true;
 
     public TaskRuntime(long taskId,
@@ -73,7 +75,4 @@ public class TaskRuntime {
         active = false;
     }
 
-    public boolean isActive() {
-        return active;
-    }
 }

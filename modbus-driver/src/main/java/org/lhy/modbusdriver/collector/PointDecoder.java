@@ -59,10 +59,7 @@ public final class PointDecoder {
         if (point.registerCount() != expected) {
             return false;
         }
-        if (expected == 2 && !BYTE_ORDERS.contains(normalize(point.byteOrder()))) {
-            return false;
-        }
-        return true;
+        return expected != 2 || BYTE_ORDERS.contains(normalize(point.byteOrder()));
     }
 
     public static int expectedRegisterCount(String dataType) {
