@@ -17,6 +17,8 @@ import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.entity.DevicePoint;
 import org.lhy.iotplatform.exception.ApiException;
 import org.lhy.iotplatform.service.DeviceManagementService;
+import org.lhy.iotplatform.validation.PointValueValidator;
+import org.lhy.iotplatform.validation.TaskCoverageValidator;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -68,6 +70,10 @@ public class ControlController {
         if (!Boolean.TRUE.equals(point.getWritable())) {
             throw ApiException.conflict("点位不可写: " + deviceId + "/" + pointKey);
         }
+        if (!TaskCoverageValidator.isCovered(point, deviceManagementService.listTasks(deviceId))) {
+            throw ApiException.conflict("点位未被启用的采集任务覆盖: " + deviceId + "/" + pointKey);
+        }
+        PointValueValidator.validate(point, request.value());
 
         MqttClient current = client;
         if (current == null || !current.isConnected()) {

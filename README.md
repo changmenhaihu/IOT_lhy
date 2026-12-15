@@ -242,7 +242,7 @@ curl -X POST "http://localhost:8080/api/devices/sim-01/points/value/control" \
 | --- | --- | --- | --- |
 | GET | `/api/collector/config` | - | 驱动拉取的配置快照 |
 | GET | `/api/devices/{deviceId}/data` | `pointKey`：点位标识（可选）；`from`、`to`：ISO-8601 时间（可选）；`limit`：默认 100，最大 500 | 按接收时间倒序返回历史数据，可按点位过滤 |
-| POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用且 `writable=true` 后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"...","value":...}` |
+| POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用、`writable=true`、点位被启用任务覆盖及控制值范围/缩放换算后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"...","value":...}` |
 
 请求字段约定：
 
@@ -298,8 +298,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 }
 ```
 
-- `400`：请求体缺失或 `value` 为空；`404`：设备或点位不存在；`409`：设备 / 点位已禁用或点位 `writable=false`；`503`：MQTT 发布端未连接或发布失败。
-- 驱动侧会再次校验点位可写、数据类型范围与缩放换算；接口返回成功只代表指令已发布到 MQTT，当前暂无执行 ACK。
+- `400`：请求体缺失或 `value` 为空，或控制值按点位 `scaleFactor / valueOffset` 换算后不是整数、超出点位数据类型范围（`UINT16 / INT16 / UINT32 / INT32 / FLOAT32`）；`404`：设备或点位不存在；`409`：设备 / 点位已禁用、点位 `writable=false`、点位未被启用的采集任务覆盖或点位配置异常；`503`：MQTT 发布端未连接或发布失败。
+- 平台侧在发布 MQTT 前先校验点位是否被启用的采集任务完整覆盖（与驱动任务范围规则一致），并校验控制值范围与缩放换算，合法值才会下发；驱动侧会再次校验点位可写、数据类型范围与缩放换算。接口返回成功只代表指令已发布到 MQTT，当前暂无执行 ACK。
 
 ## MQTT 主题约定
 
@@ -318,14 +318,14 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
 - **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
-- **点位级控制**：配置快照携带 `writable`，变更会触发热更新；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位拒绝执行并记录日志。
+- **点位级控制**：配置快照携带 `writable`，变更会触发热更新；平台在发布前校验点位被启用且参数有效的采集任务完整覆盖，并按 `dataType / scaleFactor / valueOffset` 同步校验控制值范围与缩放换算，非法值直接返回 `400/409`；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位拒绝执行并记录日志。
 - **优雅停机**：平台侧 MQTT 发布/订阅客户端与驱动侧 MQTT、Modbus 连接及采集线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
 
 ## 已知限制与后续规划
 
 当前版本已支持多设备、多点位与多采集任务，但仍存在以下限制：
 
-- **指令无执行回执**：控制接口返回成功只代表已发布到 MQTT；点位未被启用的采集任务覆盖、驱动换算越界或采集通道忙时由驱动记录日志拒绝，暂无 ACK、超时重试与执行状态查询；
+- **指令无执行回执**：控制接口返回成功只代表已发布到 MQTT；驱动配置尚未刷新、驱动通道忙或驱动侧最终校验失败时仍只在驱动日志中体现，暂无 ACK、超时重试与执行状态查询；
 - 管理接口暂无鉴权、分页与审计；成功响应未统一包裹，仅错误响应使用 `ApiError`；
 - 未实现在线状态与告警；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
@@ -339,6 +339,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 设备、点位与采集任务管理接口，支持多设备、多寄存器
 - [x] 管理接口参数校验、事务与全局异常处理
 - [x] 多设备 / 多点位控制指令路由：报文携带 `pointKey`，按 `writable` 点位地址与数据类型写入
+- [x] 平台侧控制值范围校验：按点位数据类型与缩放/偏移换算同步拒绝非法值
+- [x] 平台侧控制前覆盖校验：点位必须完整落在启用且参数有效的采集任务范围内
 - [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
 - [ ] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
