@@ -7,27 +7,29 @@
 ```mermaid
 flowchart LR
     SIM["Modbus 从站模拟器<br/>oitc/modbus-server · 1502"]
-    DRV["modbus-driver<br/>定时采集 / 指令执行"]
+    DRV["modbus-driver<br/>配置轮询 / 多任务采集 / 指令执行"]
     MQ[("EMQX<br/>MQTT Broker · 1883")]
-    PLAT["iot-platform<br/>数据订阅 / 批量入库 / REST API"]
+    PLAT["iot-platform<br/>数据订阅 / 批量入库 / 管理 API"]
     DB[("MySQL 8.0<br/>iot_platform · 3307")]
     CLIENT["HTTP 客户端"]
 
     SIM <-- "Modbus TCP<br/>保持寄存器读写" --> DRV
-    DRV -- "发布 device/sim-01/data" --> MQ
-    MQ -- "订阅数据主题" --> PLAT
-    PLAT -- "发布 device/sim-01/cmd" --> MQ
-    MQ -- "订阅控制主题" --> DRV
-    PLAT -- "MyBatis-Plus 批量写入" --> DB
-    CLIENT -- "GET 历史数据 / POST 控制指令" --> PLAT
+    DRV -. "每 30s 拉取 /api/collector/config" .-> PLAT
+    DRV -- "发布 device/{deviceId}/data" --> MQ
+    MQ -- "订阅 device/+/data" --> PLAT
+    PLAT -- "发布 device/{deviceId}/cmd" --> MQ
+    MQ -- "订阅 device/+/cmd" --> DRV
+    PLAT -- "批量写入 / 配置快照查询" --> DB
+    CLIENT -- "设备 / 点位 / 任务管理<br/>历史数据 / 控制指令" --> PLAT
 ```
 
 ### 数据流
 
-1. **采集**：`modbus-driver` 每 5 秒通过 Modbus TCP 读取从站 `1` 起始地址 `0` 的保持寄存器，封装为 JSON 发布到 MQTT 主题 `device/sim-01/data`；
-2. **入库**：`iot-platform` 订阅数据主题，将报文解析后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
-3. **查询**：客户端通过 REST API 按设备与时间范围查询历史数据；
-4. **控制**：客户端调用控制接口，平台将指令发布到 `device/sim-01/cmd`，驱动收到后写入 Modbus 寄存器；下一轮采集即可读到新值，形成反向控制闭环。
+1. **配置管理**：通过管理 API 维护设备、点位与采集任务，平台提供配置快照 `/api/collector/config`；
+2. **采集**：`modbus-driver` 每 30 秒拉取一次快照，为每个采集任务独立调度，通过 Modbus TCP 读取任务范围，再按点位定义完成数据类型、字节序与缩放换算，发布到 `device/{deviceId}/data`（报文含 `deviceId`、`pointKey`、`value`）；
+3. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，将报文解析后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
+4. **查询**：客户端通过 REST API 按设备与时间范围查询历史数据；
+5. **控制**：客户端调用控制接口，平台将指令发布到 `device/{deviceId}/cmd`，驱动收到后写入 Modbus 寄存器；当前控制路由仍固定为 `sim-01` 的第一个采集任务，多设备 / 多点位指令路由待后续实现。
 
 ## 技术栈
 
@@ -42,8 +44,12 @@ flowchart LR
 ## 功能特性
 
 - Modbus TCP 保持寄存器采集与写入
+- 多设备、多点位、多采集任务管理：设备 / 点位 / 任务 REST API，参数校验与级联删除
+- 配置热更新：驱动每 30s 拉取配置快照，自动新增、取消采集任务
+- 数据订阅通配主题 `device/+/data`，报文携带 `pointKey`，支持多测点入库
 - MQTT QoS 1 消息上报与指令下发，`cleanSession=false` 保留会话订阅
 - 内存队列削峰 + 定时批量入库（500ms / 100 条）
+- 统一错误响应：管理接口通过全局异常处理返回 `400 / 404 / 409 / 500` 与 `ApiError` 结构
 - 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
 - 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
@@ -58,14 +64,29 @@ iot-project/
 ├── sql/schema.sql                   # 建库建表脚本
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
-│   │   ├── DataSubscriber.java              # MQTT 数据订阅入口
+│   │   ├── DataSubscriber.java              # MQTT 通配主题数据订阅入口
 │   │   ├── controller/
-│   │   │   ├── DeviceDataController.java    # 历史数据查询接口
-│   │   │   └── ControlController.java       # 控制指令下发接口
-│   │   ├── service/impl/DeviceDataServiceImpl.java  # 队列缓冲 + 批量入库
-│   │   ├── mapper/DeviceDataMapper.java
-│   │   ├── entity/DeviceData.java
-│   │   └── dto/DeviceDataDto.java
+│   │   │   ├── DeviceController.java        # 设备管理
+│   │   │   ├── DevicePointController.java   # 点位管理
+│   │   │   ├── CollectionTaskController.java# 采集任务管理
+│   │   │   ├── CollectorConfigController.java # 配置快照
+│   │   │   ├── DeviceDataController.java    # 历史数据查询
+│   │   │   └── ControlController.java       # 控制指令下发
+│   │   ├── service/
+│   │   │   ├── DeviceManagementService.java
+│   │   │   ├── CollectorConfigService.java           # 配置快照组装
+│   │   │   └── impl/
+│   │   │       ├── DeviceManagementServiceImpl.java  # 管理业务与校验
+│   │   │       ├── CollectorConfigServiceImpl.java
+│   │   │       └── DeviceDataServiceImpl.java        # 队列缓冲 + 批量入库
+│   │   ├── exception/
+│   │   │   ├── ApiException.java            # 业务异常
+│   │   │   └── GlobalExceptionHandler.java  # 统一错误响应
+│   │   ├── dto/
+│   │   │   ├── ApiError.java
+│   │   │   └── management/                  # 管理接口请求 DTO
+│   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData
+│   │   └── mapper/                          # MyBatis-Plus Mapper
 │   └── src/main/resources/
 │       ├── application.example.yaml # 配置示例
 │       └── application.yaml         # 本地配置（git 忽略）
@@ -74,7 +95,7 @@ iot-project/
     │   ├── application.example.yaml # 配置示例
     │   └── application.yaml         # 本地配置（git 忽略）
     └── src/main/java/org/lhy/modbusdriver/
-        ├── ModbusCollector.java     # Modbus 采集 + 控制指令执行
+        ├── collector/               # 配置加载、任务调度、设备连接、MQTT 网关、指令执行
         └── ModbusTest.java          # 手动读取寄存器的调试入口
 ```
 
@@ -83,7 +104,7 @@ iot-project/
 ### 环境要求
 
 - JDK 17+
-- Maven 3.9+（或使用各模块自带的 Maven Wrapper）
+- Maven 3.9+
 - Docker 与 Docker Compose
 
 ### 1. 启动基础设施
@@ -150,20 +171,24 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 ### 4. 启动应用
 
 ```bash
-# 终端 1：边缘驱动（需确保 Modbus 模拟器已启动）
-cd modbus-driver
-./mvnw spring-boot:run
-
-# 终端 2：平台后端
+# 终端 1：平台后端（先启动，供驱动拉取配置）
 cd iot-platform
-./mvnw spring-boot:run
+mvn spring-boot:run
+
+# 终端 2：边缘驱动（需确保 Modbus 模拟器已启动）
+cd modbus-driver
+mvn spring-boot:run
 ```
 
-Windows 下可使用 `mvnw.cmd spring-boot:run`，或直接使用本机 Maven：`mvn spring-boot:run`。
+驱动默认每 30 秒拉取一次 `http://localhost:8080/api/collector/config`。平台未启动时驱动会记录告警并保留上一版配置，恢复后自动继续。
 
 ### 5. 验证链路
 
 ```bash
+# 查看设备与采集配置
+curl "http://localhost:8080/api/devices"
+curl "http://localhost:8080/api/collector/config"
+
 # 查询 sim-01 最近 10 条数据
 curl "http://localhost:8080/api/devices/sim-01/data?limit=10"
 
@@ -171,40 +196,99 @@ curl "http://localhost:8080/api/devices/sim-01/data?limit=10"
 curl -X POST "http://localhost:8080/api/control?value=888"
 ```
 
-等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文。
+等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文，报文中包含 `deviceId`、`pointKey` 与 `value`。
 
 ## API 说明
 
+管理接口成功时直接返回实体 JSON（不额外包裹 `code/message/data`）；失败时由全局异常处理统一返回 `ApiError`。
+
+### 设备管理
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/devices` | 设备列表 |
+| POST | `/api/devices` | 新建设备，返回 `201` |
+| GET | `/api/devices/{deviceId}` | 查询单个设备 |
+| PUT | `/api/devices/{deviceId}` | 更新设备，`deviceId` 不可修改 |
+| DELETE | `/api/devices/{deviceId}?cascade=false` | 存在点位或任务时返回 `409`；`cascade=true` 时事务级联删除，返回 `204` |
+
+### 点位管理
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/devices/{deviceId}/points` | 点位列表（按寄存器地址、`pointKey` 排序） |
+| POST | `/api/devices/{deviceId}/points` | 新建点位，返回 `201` |
+| PUT | `/api/devices/{deviceId}/points/{pointKey}` | 更新点位，`pointKey` 不可修改 |
+| DELETE | `/api/devices/{deviceId}/points/{pointKey}` | 删除点位，返回 `204` |
+
+### 采集任务
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/devices/{deviceId}/tasks` | 任务列表 |
+| POST | `/api/devices/{deviceId}/tasks` | 新建任务，返回 `201` |
+| PUT | `/api/devices/{deviceId}/tasks/{taskId}` | 更新任务，任务 ID 不可修改 |
+| DELETE | `/api/devices/{deviceId}/tasks/{taskId}` | 删除任务，返回 `204` |
+
+### 数据、配置与控制
+
 | 方法 | 路径 | 参数 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/devices/{deviceId}/data` | `from`、`to`：ISO-8601 时间（可选）；`limit`：返回条数，默认 100，最大 500 | 按接收时间倒序返回历史数据 |
-| POST | `/api/control` | `value`：整数（必填） | 向 `device/sim-01/cmd` 发布控制指令 |
+| GET | `/api/collector/config` | - | 驱动拉取的配置快照 |
+| GET | `/api/devices/{deviceId}/data` | `pointKey`：点位标识（可选）；`from`、`to`：ISO-8601 时间（可选）；`limit`：默认 100，最大 500 | 按接收时间倒序返回历史数据，可按点位过滤 |
+| POST | `/api/control` | `value`：整数（必填） | 向 `device/{deviceId}/cmd` 发布控制指令（当前固定 `sim-01`） |
+
+请求字段约定：
+
+- **设备**：`deviceId`（创建时必填，仅字母、数字、`_`、`-`）、`deviceName`、`host` 必填；`protocol` 默认 `MODBUS_TCP`（当前唯一支持）、`port` 默认 `502`、`slaveId` 默认 `1`、`enabled` 默认 `true`。
+- **点位**：`pointKey`（创建时必填）、`pointName`、`registerAddress` 必填；`dataType` 支持 `UINT16 / INT16 / UINT32 / INT32 / FLOAT32`，16 位占 1 个寄存器、32 位占 2 个，`registerCount` 省略时按类型推断；`byteOrder` 默认 `ABCD`；`scaleFactor` 默认 `1`、`valueOffset` 默认 `0`；`writable` 默认 `false`、`enabled` 默认 `true`。
+- **任务**：`taskName`、`startAddress`、`registerCount` 必填；`pollIntervalMs` 默认 `5000`（最小 100）；`enabled` 默认 `true`。
 
 带时间范围的查询示例：
 
 ```bash
 curl "http://localhost:8080/api/devices/sim-01/data?from=2026-12-05T00:00:00Z&to=2026-12-05T23:59:59Z&limit=100"
+
+# 只查询 value 点位
+curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 ```
 
-响应示例：
+数据响应示例：
 
 ```json
 [
   {
     "id": 1,
     "deviceId": "sim-01",
+    "pointKey": "value",
     "metricValue": 888.0,
     "receivedAt": "2026-12-05T10:00:00"
   }
 ]
 ```
 
+错误响应示例：
+
+```json
+{
+  "timestamp": "2026-12-14T08:23:41.958Z",
+  "status": 409,
+  "error": "Conflict",
+  "message": "设备仍有点位 1 个、采集任务 1 个，使用 cascade=true 级联删除",
+  "path": "/api/devices/verify-01"
+}
+```
+
+管理接口常见状态码：`400` 参数校验失败或请求体格式错误、`404` 资源不存在、`409` 唯一键冲突或存在子资源、`500` 未预期异常。
+
 ## MQTT 主题约定
 
 | 主题 | 方向 | Payload 示例 |
 | --- | --- | --- |
-| `device/sim-01/data` | 驱动 → 平台 | `{"deviceId":"sim-01","value":888}` |
-| `device/sim-01/cmd` | 平台 → 驱动 | `888` |
+| `device/{deviceId}/data` | 驱动 → 平台 | `{"deviceId":"sim-01","pointKey":"value","value":888}` |
+| `device/{deviceId}/cmd` | 平台 → 驱动 | `888`（当前固定 `sim-01`） |
+
+平台订阅 `device/+/data`，每个报文按 `deviceId + pointKey` 入库；驱动订阅 `device/+/cmd`，按主题中的设备 ID 选择执行上下文。
 
 ## 设计要点
 
@@ -212,14 +296,17 @@ curl "http://localhost:8080/api/devices/sim-01/data?from=2026-12-05T00:00:00Z&to
 - **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令回调共用 `ReentrantLock`，避免读写交错导致响应错乱。
 - **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）。
 - **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
+- **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
+- **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
 - **优雅停机**：平台侧 MQTT 发布/订阅客户端与驱动侧 MQTT、Modbus 连接及采集线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
 
 ## 已知限制与后续规划
 
-当前版本定位为可运行的最小闭环，尚存在以下限制：
+当前版本已支持多设备、多点位与多采集任务，但仍存在以下限制：
 
-- **单设备单指标**：设备编号、从站 ID、寄存器地址、MQTT 地址与主题均已支持配置，但采集任务本身仍只支持一个设备与一个指标；
-- 未实现设备管理、在线状态、指令 ACK 与重试、告警与鉴权；
+- **控制指令路由**：`/api/control` 仍固定发布到 `sim-01`，驱动写入第一个采集任务的起始地址，且未校验 `device_point.writable`；种子数据中点位地址与任务起始地址都为 `0`，暂时掩盖了该问题；
+- 管理接口暂无鉴权、分页与审计；成功响应未统一包裹，仅错误响应使用 `ApiError`；
+- 未实现在线状态、指令 ACK 与重试、告警；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 仅包含上下文加载测试，缺少业务单元测试与集成测试。
@@ -228,12 +315,14 @@ curl "http://localhost:8080/api/devices/sim-01/data?from=2026-12-05T00:00:00Z&to
 
 - [x] 连接参数外部化（`@ConfigurationProperties`，默认值与原有行为一致）
 - [x] 入库失败降级：指数退避重试、逐条隔离与本地死信
-- [ ] 设备与采集任务管理，支持多设备、多寄存器
+- [x] 设备、点位与采集任务管理接口，支持多设备、多寄存器
+- [x] 管理接口参数校验、事务与全局异常处理
+- [ ] 多设备 / 多点位控制指令路由：报文携带 `pointKey`，按 `writable` 点位地址与数据类型写入
 - [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
 - [ ] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口
-- [ ] OpenAPI 接口文档、JWT 鉴权、统一异常处理
+- [ ] OpenAPI 接口文档、JWT 鉴权
 - [ ] 单元测试与 Testcontainers 集成测试、GitHub Actions CI
 
 ## 说明

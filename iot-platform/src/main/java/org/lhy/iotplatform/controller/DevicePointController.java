@@ -1,0 +1,53 @@
+package org.lhy.iotplatform.controller;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.lhy.iotplatform.dto.management.DevicePointCreateRequest;
+import org.lhy.iotplatform.dto.management.DevicePointUpdateRequest;
+import org.lhy.iotplatform.entity.DevicePoint;
+import org.lhy.iotplatform.service.DeviceManagementService;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/devices/{deviceId}/points")
+@RequiredArgsConstructor
+public class DevicePointController {
+
+    private final DeviceManagementService deviceManagementService;
+
+    @GetMapping
+    public List<DevicePoint> list(@PathVariable String deviceId) {
+        return deviceManagementService.listPoints(deviceId);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public DevicePoint create(@PathVariable String deviceId,
+                              @Valid @RequestBody DevicePointCreateRequest request) {
+        return deviceManagementService.createPoint(deviceId, request);
+    }
+
+    @PutMapping("/{pointKey}")
+    public DevicePoint update(@PathVariable String deviceId,
+                              @PathVariable String pointKey,
+                              @Valid @RequestBody DevicePointUpdateRequest request) {
+        return deviceManagementService.updatePoint(deviceId, pointKey, request);
+    }
+
+    @DeleteMapping("/{pointKey}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable String deviceId, @PathVariable String pointKey) {
+        deviceManagementService.deletePoint(deviceId, pointKey);
+    }
+}

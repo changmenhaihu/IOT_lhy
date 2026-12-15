@@ -19,9 +19,10 @@ public class DeviceDataController {
     @GetMapping("/{deviceId}/data")
     public List<DeviceData> latest(
             @PathVariable String deviceId,
+            @RequestParam(required = false) String pointKey,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "100") int limit) {
-        return deviceDataService.getRecentData(deviceId, from, to, limit);
+        return deviceDataService.getRecentData(deviceId, pointKey, from, to, limit);
     }
 }

@@ -94,13 +94,16 @@ public class DeviceDataServiceImpl
     }
 
     @Override
-    public List<DeviceData> getRecentData(String deviceId, Instant from, Instant to, int limit) {
+    public List<DeviceData> getRecentData(String deviceId, String pointKey, Instant from, Instant to, int limit) {
         int capped = Math.min(Math.max(limit, 1), MAX_LIMIT);
         LambdaQueryWrapper<DeviceData> wrapper = new LambdaQueryWrapper<DeviceData>()
                 .eq(DeviceData::getDeviceId, deviceId)
                 .orderByDesc(DeviceData::getReceivedAt)
                 .last("LIMIT " + capped);
 
+        if (pointKey != null && !pointKey.isBlank()) {
+            wrapper.eq(DeviceData::getPointKey, pointKey.trim());
+        }
         if (from != null && to != null) {
             wrapper.between(DeviceData::getReceivedAt,
                     LocalDateTime.ofInstant(from, ZONE),
