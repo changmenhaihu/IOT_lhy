@@ -125,11 +125,17 @@ public class TaskRegistry {
         }
     }
 
-    public TaskRuntime findFirstTask(String deviceId) {
+    public PointBinding findPoint(String deviceId, String pointKey) {
+        if (deviceId == null || pointKey == null) {
+            return null;
+        }
         return tasks.values().stream()
                 .filter(TaskRuntime::isActive)
                 .filter(runtime -> runtime.device().deviceId().equals(deviceId))
-                .min(Comparator.comparingLong(TaskRuntime::taskId))
+                .flatMap(runtime -> runtime.points().stream()
+                        .filter(point -> point.pointKey().equals(pointKey))
+                        .map(point -> new PointBinding(runtime, point)))
+                .min(Comparator.comparingLong(binding -> binding.task().taskId()))
                 .orElse(null);
     }
 
@@ -200,8 +206,12 @@ public class TaskRegistry {
                     .append(point.dataType()).append(',')
                     .append(point.byteOrder()).append(',')
                     .append(point.scaleFactor()).append(',')
-                    .append(point.valueOffset());
+                    .append(point.valueOffset()).append(',')
+                    .append(point.writable());
         }
         return builder.toString();
+    }
+
+    public record PointBinding(TaskRuntime task, PointConfig point) {
     }
 }

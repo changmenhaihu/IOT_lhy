@@ -28,7 +28,8 @@ public record CollectorConfigResponse(
             String dataType,
             String byteOrder,
             BigDecimal scaleFactor,
-            BigDecimal valueOffset
+            BigDecimal valueOffset,
+            boolean writable
     ) {
     }
 

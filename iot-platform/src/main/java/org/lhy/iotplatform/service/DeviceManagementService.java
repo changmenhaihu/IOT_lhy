@@ -25,6 +25,8 @@ public interface DeviceManagementService {
 
     List<DevicePoint> listPoints(String deviceId);
 
+    DevicePoint getPoint(String deviceId, String pointKey);
+
     DevicePoint createPoint(String deviceId, DevicePointCreateRequest request);
 
     DevicePoint updatePoint(String deviceId, String pointKey, DevicePointUpdateRequest request);

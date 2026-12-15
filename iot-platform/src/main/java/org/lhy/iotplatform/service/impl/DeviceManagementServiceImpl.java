@@ -123,6 +123,12 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     }
 
     @Override
+    public DevicePoint getPoint(String deviceId, String pointKey) {
+        requireDevice(deviceId);
+        return requirePoint(deviceId, pointKey);
+    }
+
+    @Override
     @Transactional
     public DevicePoint createPoint(String deviceId, DevicePointCreateRequest request) {
         requireDevice(deviceId);

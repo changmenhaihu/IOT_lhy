@@ -81,7 +81,8 @@ class PointDecoderTest {
                 dataType,
                 byteOrder,
                 scale == null ? null : new BigDecimal(scale),
-                offset == null ? null : new BigDecimal(offset)
+                offset == null ? null : new BigDecimal(offset),
+                true
         );
     }
 }

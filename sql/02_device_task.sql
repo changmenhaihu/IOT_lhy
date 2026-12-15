@@ -101,9 +101,9 @@ VALUES
 
 INSERT IGNORE INTO device_point
   (device_id, point_key, point_name, register_address, register_count,
-   data_type, byte_order, unit, enabled)
+   data_type, byte_order, unit, writable, enabled)
 VALUES
-  ('sim-01', 'value', '模拟量', 0, 1, 'UINT16', 'ABCD', NULL, 1);
+  ('sim-01', 'value', '模拟量', 0, 1, 'UINT16', 'ABCD', NULL, 1, 1);
 
 INSERT IGNORE INTO collection_task
   (task_name, device_id, start_address, register_count, poll_interval_ms, enabled)

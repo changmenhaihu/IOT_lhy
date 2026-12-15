@@ -88,7 +88,8 @@ public class CollectorConfigServiceImpl implements CollectorConfigService {
                         point.getDataType(),
                         point.getByteOrder(),
                         point.getScaleFactor(),
-                        point.getValueOffset()))
+                        point.getValueOffset(),
+                        Boolean.TRUE.equals(point.getWritable())))
                 .toList();
 
         List<CollectorConfigResponse.TaskConfig> taskConfigs = tasks.stream()
