@@ -2,15 +2,14 @@ package org.lhy.iotplatform.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.fasterxml.jackson.core.JacksonException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.lhy.iotplatform.config.IngestProperties;
-import org.lhy.iotplatform.convert.DeviceDataConvert;
 import org.lhy.iotplatform.deadletter.DeadLetterWriter;
-import org.lhy.iotplatform.dto.DeviceDataDto;
 import org.lhy.iotplatform.entity.DeviceData;
+import org.lhy.iotplatform.ingest.IngestMessageValidator;
+import org.lhy.iotplatform.ingest.IngestQualityMonitor;
+import org.lhy.iotplatform.ingest.IngestValidationResult;
 import org.lhy.iotplatform.mapper.DeviceDataMapper;
 import org.lhy.iotplatform.service.DeviceDataService;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -48,20 +47,24 @@ public class DeviceDataServiceImpl
     private final Object queueLock = new Object();
     private int bufferSize;
 
-    private final ObjectMapper objectMapper;
     private final IngestProperties ingestProperties;
     private final DeadLetterWriter deadLetterWriter;
     private final TransactionTemplate transactionTemplate;
+    private final IngestMessageValidator messageValidator;
+    private final IngestQualityMonitor qualityMonitor;
 
     private int consecutiveFailures;
     private volatile long nextAttemptAt;
 
     @Override
-    public void onMessage(String json) {
-        DeviceData data = parse(json);
-        if (data != null) {
-            enqueue(new BufferedData(data, 0));
+    public void onMessage(String topicDeviceId, String json) {
+        IngestValidationResult result = messageValidator.validate(topicDeviceId, json);
+        if (!result.accepted()) {
+            qualityMonitor.recordRejected(result);
+            return;
         }
+        qualityMonitor.recordAccepted();
+        enqueue(new BufferedData(result.data(), 0));
     }
 
     @Scheduled(fixedDelayString = "${iot.ingest.flush-interval-ms:500}")
@@ -254,18 +257,6 @@ public class DeviceDataServiceImpl
             root = root.getCause();
         }
         return root.getClass().getSimpleName() + ": " + root.getMessage();
-    }
-
-    private DeviceData parse(String json) {
-        try {
-            DeviceDataDto dto = objectMapper.readValue(json, DeviceDataDto.class);
-            DeviceData data = DeviceDataConvert.toEntity(dto);
-            data.setReceivedAt(LocalDateTime.now(ZONE));
-            return data;
-        } catch (JacksonException e) {
-            log.error("解析设备上报JSON失败，内容：{}", json, e);
-            return null;
-        }
     }
 
     private record BufferedData(DeviceData data, int attempts) {

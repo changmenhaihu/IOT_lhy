@@ -47,9 +47,24 @@ public class DataSubscriber implements CommandLineRunner {
         client.subscribe(topic, mqttProperties.getQos(), (t, message) -> {
             String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
             log.info("收到数据 topic={} payload={}", t, payload);
-            deviceDataService.onMessage(payload);
+            deviceDataService.onMessage(extractDeviceId(t), payload);
         });
         log.info("已订阅 {}，等待数据", topic);
+    }
+
+    static String extractDeviceId(String topic) {
+        String prefix = "device/";
+        String suffix = "/data";
+        if (topic == null || !topic.startsWith(prefix) || !topic.endsWith(suffix)) {
+            return null;
+        }
+        int start = prefix.length();
+        int end = topic.length() - suffix.length();
+        if (end <= start) {
+            return null;
+        }
+        String deviceId = topic.substring(start, end);
+        return deviceId.isBlank() || deviceId.contains("/") ? null : deviceId;
     }
 
     private void unsubscribeLegacyDataTopic() {

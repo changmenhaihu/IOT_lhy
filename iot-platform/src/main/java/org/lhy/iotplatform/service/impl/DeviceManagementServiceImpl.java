@@ -11,10 +11,12 @@ import org.lhy.iotplatform.entity.CollectionTask;
 import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.entity.DevicePoint;
 import org.lhy.iotplatform.exception.ApiException;
+import org.lhy.iotplatform.event.DeviceConfigChangedEvent;
 import org.lhy.iotplatform.mapper.CollectionTaskMapper;
 import org.lhy.iotplatform.mapper.DeviceMapper;
 import org.lhy.iotplatform.mapper.DevicePointMapper;
 import org.lhy.iotplatform.service.DeviceManagementService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,7 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     private final DeviceMapper deviceMapper;
     private final DevicePointMapper devicePointMapper;
     private final CollectionTaskMapper collectionTaskMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public List<Device> listDevices() {
@@ -73,7 +76,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("设备编号已存在: " + deviceId);
         }
-        return reloadDevice(device);
+        Device saved = reloadDevice(device);
+        publishConfigChanged();
+        return saved;
     }
 
     @Override
@@ -85,7 +90,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         device.setCreatedAt(null);
         device.setUpdatedAt(null);
         deviceMapper.updateById(device);
-        return reloadDevice(device);
+        Device saved = reloadDevice(device);
+        publishConfigChanged();
+        return saved;
     }
 
     @Override
@@ -111,6 +118,7 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
                     .eq(CollectionTask::getDeviceId, deviceId));
         }
         deviceMapper.deleteById(device.getId());
+        publishConfigChanged();
     }
 
     @Override
@@ -150,7 +158,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("设备 " + deviceId + " 下点位已存在: " + pointKey);
         }
-        return reloadPoint(point);
+        DevicePoint saved = reloadPoint(point);
+        publishConfigChanged();
+        return saved;
     }
 
     @Override
@@ -164,7 +174,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         point.setCreatedAt(null);
         point.setUpdatedAt(null);
         devicePointMapper.updateById(point);
-        return reloadPoint(point);
+        DevicePoint saved = reloadPoint(point);
+        publishConfigChanged();
+        return saved;
     }
 
     @Override
@@ -173,6 +185,7 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         requireDevice(deviceId);
         DevicePoint point = requirePoint(deviceId, pointKey);
         devicePointMapper.deleteById(point.getId());
+        publishConfigChanged();
     }
 
     @Override
@@ -367,5 +380,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private void publishConfigChanged() {
+        eventPublisher.publishEvent(new DeviceConfigChangedEvent());
     }
 }

@@ -28,3 +28,7 @@ iot:
     record-max-attempts: 3
     queue-capacity: 10000
     dead-letter-dir: data/dead-letter
+    quality:
+      refresh-interval-ms: 30000
+      negative-cache-ttl-ms: 5000
+      summary-interval-ms: 60000

@@ -27,7 +27,7 @@ flowchart LR
 
 1. **配置管理**：通过管理 API 维护设备、点位与采集任务，平台提供配置快照 `/api/collector/config`；
 2. **采集**：`modbus-driver` 每 30 秒拉取一次快照，为每个采集任务独立调度，通过 Modbus TCP 读取任务范围，再按点位定义完成数据类型、字节序与缩放换算，发布到 `device/{deviceId}/data`（报文含 `deviceId`、`pointKey`、`value`）；
-3. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，将报文解析后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
+3. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，校验报文与主题设备号一致、设备与点位存在且启用后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
 4. **查询**：客户端通过 REST API 按设备、点位与时间范围查询历史数据；
 5. **控制**：客户端调用点位控制接口，平台校验设备、点位启用且 `writable=true` 后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"value","value":888}`；驱动按 `deviceId + pointKey` 定位点位，完成数据类型、字节序与缩放反向换算后写入点位地址（16 位写单寄存器，32 位写连续寄存器）。
 
@@ -53,6 +53,7 @@ flowchart LR
 - 统一错误响应：管理接口通过全局异常处理返回 `400 / 404 / 409 / 500` 与 `ApiError` 结构
 - 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
 - 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
+- 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用，未知或禁用设备/点位的数据在入队前丢弃并计数，不进入死信
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
 - 半双工通道保护：`ReentrantLock` 保证采集与写入串行执行
 
@@ -65,7 +66,8 @@ iot-project/
 ├── sql/schema.sql                   # 建库建表脚本
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
-│   │   ├── DataSubscriber.java              # MQTT 通配主题数据订阅入口
+│   │   ├── DataSubscriber.java              # MQTT 通配主题数据订阅入口（提取主题 deviceId）
+│   │   ├── ingest/                          # 入库质量：设备点位注册表、报文校验、拒绝统计
 │   │   ├── controller/
 │   │   │   ├── DeviceController.java        # 设备管理
 │   │   │   ├── DevicePointController.java   # 点位管理
@@ -168,7 +170,7 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
-示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数与入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）。所有参数均提供了与原硬编码值一致的默认值，本地 `application.yaml` 不写这些配置也可以正常启动。
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）与入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）。所有参数均提供了与原硬编码值一致的默认值，本地 `application.yaml` 不写这些配置也可以正常启动。
 
 ### 4. 启动应用
 
@@ -310,12 +312,21 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 平台订阅 `device/+/data`，每个报文按 `deviceId + pointKey` 入库；驱动订阅 `device/+/cmd`，按主题中的设备 ID 与报文 `pointKey` 定位点位并执行写入。
 
+入库校验规则（在 `onMessage` 入队前执行）：
+
+- 报文必须是合法 JSON（`null`、空串、语法错误均拒绝），`deviceId` 非空，且与主题 `device/{deviceId}/data` 中的设备号一致；`pointKey` 缺失或空白时沿用兼容规则回落为 `value`；
+- 设备必须存在且启用，点位必须存在于该设备下且启用；主题/报文设备号不一致、未知设备、未知点位、禁用设备、禁用点位分别对应拒绝原因 `DEVICE_MISMATCH`、`UNKNOWN_DEVICE`、`UNKNOWN_POINT`、`DEVICE_DISABLED`、`POINT_DISABLED`，另有 `INVALID_JSON`、`INVALID_DEVICE_ID`、`REGISTRY_UNAVAILABLE`；
+- 被拒绝的数据在入队前丢弃，不写 `device_data`、不占用队列、不进入死信文件；日志按 `reason + deviceId + pointKey` 60 秒节流输出 WARN，并每 60 秒输出一次接收/拒绝汇总；
+- 判定基于内存注册表快照（启动加载 + 默认每 30 秒刷新 + 管理接口增删改提交后立即刷新），正常报文不查询数据库；快照未命中时回源数据库一次，无效结果进入默认 5 秒的短 TTL 负缓存，回源失败按 `REGISTRY_UNAVAILABLE` 拒绝；
+- 校验只发生在接收时刻，已入队的数据不会因之后禁用点位而回溯丢弃；删除设备或点位不会删除历史数据。
+
 ## 设计要点
 
 - **削峰填谷**：MQTT 回调只做解析与入队，`ConcurrentLinkedQueue` 缓冲突发数据，`@Scheduled` 定时批量落库，配合 JDBC `rewriteBatchedStatements=true` 降低数据库写入压力。
 - **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令回调共用 `ReentrantLock`，避免读写交错导致响应错乱。
 - **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）。
 - **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
+- **入库质量检查**：MQTT 回调线程只读取不可变内存快照，不逐条查库；设备或点位变更在管理事务提交后触发快照刷新，变更立即生效。质量拒绝与持久化失败严格分离：未知/禁用数据属于契约违规，直接丢弃并计入质量统计；死信仅用于“数据合法但落库失败、可重放”的场景。
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
 - **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
 - **点位级控制**：配置快照携带 `writable`，变更会触发热更新；平台在发布前校验点位被启用且参数有效的采集任务完整覆盖，并按 `dataType / scaleFactor / valueOffset` 同步校验控制值范围与缩放换算，非法值直接返回 `400/409`；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位拒绝执行并记录日志。
@@ -330,7 +341,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 未实现在线状态与告警；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
-- 仅包含点位编解码单元测试，缺少业务测试与集成测试。
+- 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
+- 已有控制校验与入库质量单元测试，仍缺少完整业务集成测试与自动化 CI。
 
 后续规划：
 
@@ -341,6 +353,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 多设备 / 多点位控制指令路由：报文携带 `pointKey`，按 `writable` 点位地址与数据类型写入
 - [x] 平台侧控制值范围校验：按点位数据类型与缩放/偏移换算同步拒绝非法值
 - [x] 平台侧控制前覆盖校验：点位必须完整落在启用且参数有效的采集任务范围内
+- [x] 入库质量检查：拦截未知/禁用设备与点位、主题报文设备号不一致的数据，拒绝数据不进入死信
 - [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
 - [ ] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
