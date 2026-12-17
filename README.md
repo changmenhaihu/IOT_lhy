@@ -1,5 +1,7 @@
 # 工业物联网数据采集与控制平台（IOT_lhy）
 
+[![CI](https://github.com/changmenhaihu/IOT_lhy/actions/workflows/ci.yml/badge.svg)](https://github.com/changmenhaihu/IOT_lhy/actions/workflows/ci.yml)
+
 一个基于 Spring Boot 3 的轻量级工业物联网实践项目，打通 **Modbus 设备采集 → MQTT 消息传输 → 批量入库 → 历史查询 → 远程控制** 的完整链路，并附带 Docker Compose 基础设施与 Modbus 从站模拟器，可直接在本地复现。
 
 ## 系统架构
@@ -358,7 +360,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
-- 已有控制校验与入库质量单元测试，Spring 上下文测试已通过 Testcontainers 自包含运行；仍缺少覆盖入库回退/死信、控制指令链路等场景的业务集成测试与自动化 CI。
+- 已有控制校验与入库质量单元测试，Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信、控制指令链路等场景的业务集成测试。
 
 后续规划：
 
@@ -376,7 +378,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [ ] 死信数据重放与管理接口
 - [ ] OpenAPI 接口文档、JWT 鉴权
 - [x] Testcontainers 测试基础设施：MySQL / EMQX 容器化、测试配置隔离
-- [ ] 完整业务集成测试与 GitHub Actions CI
+- [x] GitHub Actions CI：push / PR 自动运行两模块测试
+- [ ] 完整业务集成测试
 
 ## 说明
 
