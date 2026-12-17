@@ -1,14 +1,14 @@
 # 迁移交接文档 v1
 
 > 生成/保存时间：2026-12-16  
-> 状态更新（2026-12-16 15:32）：交接文档 `MIGRATION_HANDOFF_v1.md` 已按用户要求提交为 `d282b79691087160d1c1d926f52e03b7c1219570`（短 SHA `d282b79`，提交说明“新增迁移交接文档”）并推送到 `origin/main`；随后执行两个模块全量 `mvn -B test`，46 个测试全部通过（见 6.2）。  
-> 状态更新（2026-12-16 15:31）：入库质量检查代码已由用户审阅，提交为 `02fc348043d536e1b01fe37b8789fd16e3eadbb6`（短 SHA `02fc348`，提交说明“新增入库质量检查”）并推送到 `origin/main`。  
-> 本次文档状态更新（将本文件改为最新状态）作为独立提交位于 `d282b79` 之后，只修改 `MIGRATION_HANDOFF_v1.md` 一个文件，完整 SHA 以 `git log -1` 为准。  
+> 状态更新（2026-12-17）：Testcontainers 测试基础设施已提交为 `a00348110375c0ddcd23b21d6e46a1b60792e999`（短 SHA `a003481`，提交说明“新增 Testcontainers 测试基础设施”）；两个模块全量 `mvn -B test` 连续两轮通过，每轮合计 48/48（见 6.2.1）。本次文档状态更新作为独立提交位于 `a003481` 之后，只修改 `MIGRATION_HANDOFF_v1.md`，完整 SHA 以 `git log -1` 为准，并与 `a003481` 一并推送 `origin/main`。  
+> 历史状态更新（2026-12-16 15:32）：交接文档 `MIGRATION_HANDOFF_v1.md` 已按用户要求提交为 `d282b79691087160d1c1d926f52e03b7c1219570`（短 SHA `d282b79`，提交说明“新增迁移交接文档”）并推送到 `origin/main`；随后执行两个模块全量 `mvn -B test`，46 个测试全部通过（见 6.2.2）。  
+> 历史状态更新（2026-12-16 15:31）：入库质量检查代码已由用户审阅，提交为 `02fc348043d536e1b01fe37b8789fd16e3eadbb6`（短 SHA `02fc348`，提交说明“新增入库质量检查”）并推送到 `origin/main`。  
 > 标注约定：【代码事实】来自仓库/运行环境；【对话意图】来自此前对话或经预览确认的方案；【不确定】无法由现有证据确认；【缺失】当前没有保留原文或文件。
 
 ## 0. 项目/任务一句话
 
-【代码事实】这是一个 Java 17 + Spring Boot 3.3.5 的工业物联网实践项目 `IOT_lhy`：`modbus-driver` 通过 Modbus TCP 采集设备数据并发布到 EMQX MQTT，`iot-platform` 订阅报文、执行入库质量校验并批量写入 MySQL，同时提供设备/点位/任务管理、历史查询和控制指令接口。当前阶段“入库质量检查：未知设备和点位”的代码已完成、通过单元测试与临时端到端验证，并已提交推送（`02fc348`）；交接文档已提交推送（`d282b79`）；两模块全量 `mvn test` 已重跑并通过（46/46，见 6.2）；下一步等待用户选择下一阶段功能。
+【代码事实】这是一个 Java 17 + Spring Boot 3.3.5 的工业物联网实践项目 `IOT_lhy`：`modbus-driver` 通过 Modbus TCP 采集设备数据并发布到 EMQX MQTT，`iot-platform` 订阅报文、执行入库质量校验并批量写入 MySQL，同时提供设备/点位/任务管理、历史查询和控制指令接口。当前阶段为 Testcontainers 测试基础设施（提交 `a003481`）：两个模块的 Spring 上下文测试改用 Testcontainers 启动 MySQL / EMQX 与配置桩，自包含运行，全量测试连续两轮 48/48 通过（见 6.2.1）；此前入库质量检查已完成并提交（`02fc348`），交接文档已提交（`d282b79`、`726ea02`）。下一阶段按讨论顺序建议为 GitHub Actions CI，等待用户确认。
 
 ## 1. 目标与范围
 
@@ -22,9 +22,10 @@
   - 多设备、多点位、多采集任务管理 API 与配置快照；
   - 点位级控制路由，支持 `UINT16 / INT16 / UINT32 / INT32 / FLOAT32`；
   - 平台侧控制值范围校验与任务覆盖校验（已提交于 `ebc09ea`）；
-  - 入库质量检查（已提交于 `02fc348`）。
+  - 入库质量检查（已提交于 `02fc348`）；
+  - Testcontainers 自包含测试基础设施（已提交于 `a003481`）。
 
-### 1.2 当前阶段范围（已通过预览确认并已实现）
+### 1.2 上一阶段范围（入库质量检查，已通过预览确认并已实现）
 【对话意图】用户先说“先给入库质量检查的预览”，随后回复“按此实现”，批准的范围包括：
 - 在消息入队前校验：
   - JSON 合法；
@@ -41,8 +42,21 @@
 - 当前阶段**不修改数据库表结构/FK，不修改驱动代码**。
 - 当前阶段**不校验**任务覆盖、`writable`、`value` 是否缺失/NaN/Infinity/数值合理性。
 
-### 1.3 之前讨论过的后续方向（尚未实施）
-【对话意图】用户曾在讨论中提出：
+### 1.3 当前阶段范围（Testcontainers 测试基础设施，已通过预览确认并已实现）
+【对话意图】用户在“探讨下一步做什么”后选定“从 Testcontainers 开始、按‘先预览再动手’的流程走”，随后回复“确认，按这个方案开始实施。docker已经启动了”。批准的范围包括：
+- 用 Testcontainers 让两个模块的 Spring 上下文测试自包含：
+  - `iot-platform`：MySQL `mysql:8.0`（通过 `MountableFile` 把仓库 `sql/schema.sql`、`sql/02_device_task.sql` 复制到容器 `/docker-entrypoint-initdb.d/01_schema.sql`、`02_device_task.sql` 初始化）+ EMQX `emqx/emqx:6.3.3`；
+  - `modbus-driver`：EMQX `emqx/emqx:6.3.3` + JDK `com.sun.net.httpserver.HttpServer` 配置桩（127.0.0.1 随机端口返回空配置快照，替代对 8080 的访问）。
+- 新增 `test` profile 配置 `application-test.yaml`（两个模块各一份）；测试配置与本地 `application.yaml` 隔离，测试不读取、不依赖本地配置。
+- `@DynamicPropertySource` 注入容器随机端口；静态单例容器每个测试 JVM 只启动一次，结束后由 Testcontainers Ryuk 清理。
+- Maven `<testcontainers.version>1.21.4</testcontainers.version>` 覆盖 Spring Boot 3.3.5 默认的 1.19.8（Docker 29 要求 API ≥ 1.40）。
+- `iot-platform/pom.xml` 增加 `<testResources>`，把仓库根目录 `sql/` 复制到测试 classpath 的 `db/`，容器初始化复用同一份 SQL 脚本。
+- 测试改为自包含断言（校验随机映射端口、容器内种子数据、配置桩请求次数）。
+- 当前阶段**不修改生产代码、不改 `sql/`、不改 `docker-compose.yaml`、不写 CI 配置，不动本地 `.env`/`application.yaml` 与现有项目容器**。
+
+### 1.4 后续方向与推荐顺序（尚未实施）
+【对话意图】用户在“探讨下一步做什么”时提出候选方向：Testcontainers、CI、OpenAPI 接口文档、接口安全校验（安全框架 + JWT + RBAC + 过滤器 + 审计接口）、心跳/MQTT 遗嘱在线离线检测、指令生命周期 ACK。助手建议顺序为：Testcontainers → GitHub Actions CI → 接口安全（Spring Security + JWT + RBAC + 过滤器 + 审计接口）→ 设备在线/离线（心跳 + MQTT LWT，LWT 只覆盖驱动进程，设备级在线需驱动上报状态）→ 指令 ACK 生命周期 → OpenAPI；ACK 可在在线/离线之后做，但不应强依赖在线状态。用户已选定先做 Testcontainers（已完成，`a003481`）；下一阶段是否做 CI 等待用户确认。
+其他此前讨论：
 - 控制命令生命周期：命令 ID、执行 ACK、超时状态查询；
 - 默认 30 秒配置刷新造成的控制空窗，倾向于后续封装 WebSocket 时处理；
 - 接口安全 JWT、过滤器、RBAC 权限控制作为独立模块后面一起做；
@@ -62,6 +76,7 @@
    - “先探讨方案不必给出代码”
 2. 提交/推送控制：
    - “推送前先由我审核后再进行推送”
+   - “更新交接文档并提交推送”（Testcontainers 阶段完成后用户原话）
    - 仅在用户明确要求“提交并推送……”时执行 Git 提交或推送；用户曾在迁移前要求“请暂停当前任务，不要继续写代码/改文件”，随后明确要求“先把修改和新增的代码提交推送，然后再把交接文档保存到本地文件方便新会话引用”。
 3. 配置文件与敏感文件：
    - “帮我把.env文件加入.igonore，同时编写配置示例文件（不影响我原本没有git的配置文件发挥作用）……确保一定不影响我原本文件的启动，配置示例文件和我原本的配置文件，只有我原本的配置文件发挥作用”
@@ -81,50 +96,60 @@
    - “先给覆盖校验的预览”
    - “先写范围校验代码再写覆盖校验代码，请开始写”
    - “审计放在Springsecurity+JWT+过滤器阶段再加可以吗……下一阶段做范围校验，然后再做覆盖校验，再做入库质量检查：未知设备和点位”
-7. 当前阶段经预览确认的附加边界：
+7. 入库质量检查阶段经预览确认的附加边界：
    - 不改表结构、不加外键、不改驱动；
    - 被拒绝报文不进入死信；
    - 只做设备/点位质量校验，不扩展到数值质量校验。
-8. 环境/数据安全（此前对话约束，来自摘要）：
+8. Testcontainers 阶段经预览确认的附加边界：
+   - 用户回复：“确认，按这个方案开始实施。docker已经启动了”；
+   - 不改生产代码、不改 `sql/`、不改 `docker-compose.yaml`、不写 CI 配置、不动本地 `.env`/`application.yaml`、不动现有项目容器；
+   - 测试需要 Docker Desktop 运行；提交推送按用户明确要求“更新交接文档并提交推送”执行。
+9. 环境/数据安全（此前对话约束，来自摘要）：
    - 未经确认不得删除 MySQL 数据卷或执行 `docker compose down -v`；
    - 不要影响本地原有 `application.yaml` 的启动；
    - 测试后需清理临时数据与临时进程。
 
 ## 3. 技术栈、依赖与运行环境
 
-### 3.1 当前机器环境（本次只读核对时确认）
+### 3.1 当前机器环境（2026-12-17 文档更新时核对）
 - OS：Windows 11，Git Bash shell 环境。
 - Java：OpenJDK `21.0.11`（Temurin 21.0.11+10-LTS）；两个 `pom.xml` 的编译目标均为 Java `17`。
 - Maven：Apache Maven `3.9.16`，Maven home `G:\projects\develop\apache-maven-3.9.16`，默认 locale `zh_CN`，platform encoding UTF-8。
-- Docker：Docker Desktop 已运行；核对时 `docker ps` 显示项目容器：
-  - `my-mysql`：`mysql:8.0`，映射 `3307:3306`；
-  - `my-emqx`：`emqx/emqx:latest`，映射 `1883:1883`、`18083:18083`；
-  - `my-modbus-sim`：`oitc/modbus-server:latest`，映射 `1502:5020`。
-  - 另有无关的 `docker-nginx-1`、`docker-api-1` 等容器在运行，不应操作。
+- Docker：Testcontainers 阶段测试期间（2026-12-17，最近一轮报告时间 12:28:10~12:28:52）Docker Desktop 可用，Docker Server `29.8.0`（APIVersion 1.56，MinAPIVersion 1.40）；期间拉取了 `testcontainers/ryuk:0.12.0` 与 `emqx/emqx:6.3.3` 镜像；本地 `my-emqx` 版本经 `docker exec my-emqx sh -c "emqx ctl status ..."` 确认为 `6.3.3`。测试过程未操作项目容器（测试使用独立随机端口容器）。
+- 【重要】2026-12-17 文档提交前再次核对：Docker Desktop 当前**未运行**（`docker ps` 报 `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine ... The system cannot find the file specified`）；本机 `3307`、`1883`、`8080`、`8081` 均无监听（`netstat -ano | grep LISTENING` 无匹配）。下次跑 `mvn test` 或本地链路前需先启动 Docker Desktop（以及本地 MySQL/EMQX 容器）。
+- 2026-12-16 15:31 时项目容器状态（历史核对）：`my-mysql`（`mysql:8.0`，`3307:3306`）、`my-emqx`（`emqx/emqx:latest`，`1883:1883`、`18083:18083`）、`my-modbus-sim`（`oitc/modbus-server:latest`，`1502:5020`）在运行；另有无关的 `docker-nginx-1`、`docker-api-1` 等容器，不应操作。
 - Python 3.13 曾用于临时脚本，但缺少 `paho.mqtt.client` 模块。
-- 提交/推送/写交接文档操作未改变 Docker 容器状态。
+- 提交/推送/写交接文档操作未改变 Docker 容器状态（容器当前状态变化源自 Docker Desktop 本身未运行，与 Git 操作无关）。
 
 ### 3.2 Maven 依赖
 【代码事实】`iot-platform/pom.xml`：
 - parent：`org.springframework.boot:spring-boot-starter-parent:3.3.5`
 - Java：`<java.version>17</java.version>`
+- 属性：`<testcontainers.version>1.21.4</testcontainers.version>`（覆盖 Boot 3.3.5 默认管理的 1.19.8；注释：`Docker 29 要求 API >= 1.40，Boot 3.3.5 默认的 1.19.8 客户端过旧`）
 - 依赖：
   - `spring-boot-starter-jdbc`
   - `spring-boot-starter-web`
   - `spring-boot-starter-validation`
   - `com.mysql:mysql-connector-j`（runtime，版本由 Spring Boot 管理）
   - `spring-boot-starter-test`（test）
+  - `org.springframework.boot:spring-boot-testcontainers`（test）
+  - `org.testcontainers:junit-jupiter`（test，版本由 `testcontainers.version` 管理）
+  - `org.testcontainers:mysql`（test）
   - `org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5`
   - `com.baomidou:mybatis-plus-spring-boot3-starter:3.5.9`
   - `org.projectlombok:lombok`（optional）
+- build：`<testResources>` 在 `src/test/resources` 之外，把 `${project.basedir}/../sql` 复制到测试 classpath 的 `db/`（容器初始化复用仓库 SQL）。
 
 `modbus-driver/pom.xml`：
 - parent：Spring Boot `3.3.5`，Java `17`
+- 属性：`<testcontainers.version>1.21.4</testcontainers.version>`（同上）
 - 依赖：
   - `spring-boot-starter`
   - `spring-web`
   - `spring-boot-starter-json`
   - `spring-boot-starter-test`（test）
+  - `org.springframework.boot:spring-boot-testcontainers`（test）
+  - `org.testcontainers:junit-jupiter`（test）
   - `org.projectlombok:lombok`（optional）
   - `com.intelligt.modbus:jlibmodbus:1.2.9.7`
   - `org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5`
@@ -145,17 +170,18 @@
   - fetch：`https://github.com/changmenhaihu/IOT_lhy`
   - push：`https://github.com/changmenhaihu/IOT_lhy`
 - 当前分支：`main`，跟踪 `origin/main`。
-- 当前 HEAD（交接文档提交，完整 SHA）：
-  - `d282b79691087160d1c1d926f52e03b7c1219570`（短 SHA `d282b79`），提交说明：`新增迁移交接文档`。
-  - 本地 `HEAD` 之上另有本次“文档状态更新”提交（只改 `MIGRATION_HANDOFF_v1.md`），其完整 SHA 以 `git log -1` 为准。
-- 上一提交（代码提交，完整 SHA）：
-  - `02fc348043d536e1b01fe37b8789fd16e3eadbb6`（短 SHA `02fc348`），提交说明：`新增入库质量检查`。
-- 推送结果（交接文档）：`To https://github.com/changmenhaihu/IOT_lhy`，`02fc348..d282b79 main -> main`；推送后 `git rev-list --left-right --count origin/main...HEAD` 输出 `0 0`，本地 `main` 与 `origin/main` 同步。
-- 推送结果（更早的代码提交）：`ebc09ea..02fc348 main -> main`。
+- 当前 HEAD：
+  - 本次文档状态更新提交（只改 `MIGRATION_HANDOFF_v1.md`），完整 SHA 以 `git log -1` 为准；
+  - 其下为 Testcontainers 代码提交：`a00348110375c0ddcd23b21d6e46a1b60792e999`（短 SHA `a003481`），提交说明：`新增 Testcontainers 测试基础设施`；
+  - 再往前为文档提交 `726ea02`（`更新迁移交接文档至最新状态`）、`d282b79691087160d1c1d926f52e03b7c1219570`（`新增迁移交接文档`）、`02fc348043d536e1b01fe37b8789fd16e3eadbb6`（`新增入库质量检查`）。
+- 推送结果（本次）：`726ea02..<本次文档提交> main -> main`（一并推送 `a003481` 与本次文档提交）；推送后 `git rev-list --left-right --count origin/main...HEAD` 预期输出 `0 0`，本地 `main` 与 `origin/main` 同步。
+- 历史推送结果：`d282b79..726ea02 main -> main`（更新交接文档）；`02fc348..d282b79 main -> main`（交接文档）；`ebc09ea..02fc348 main -> main`（入库质量代码）。
 - 工作区状态：
-  - 已跟踪文件无未提交修改，无未跟踪文件；`MIGRATION_HANDOFF_v1.md` 已纳入 Git 跟踪（提交 `d282b79`）。
+  - 已跟踪文件无未提交修改，无未跟踪文件；`MIGRATION_HANDOFF_v1.md` 已纳入 Git 跟踪。
 - 最近提交记录：
-  - （文档状态更新提交：仅修改 `MIGRATION_HANDOFF_v1.md`，SHA 以 `git log -1` 为准）
+  - （本次文档状态更新提交：仅修改 `MIGRATION_HANDOFF_v1.md`，SHA 以 `git log -1` 为准）
+  - `a00348110375c0ddcd23b21d6e46a1b60792e999` `新增 Testcontainers 测试基础设施`
+  - `726ea02` `更新迁移交接文档至最新状态`
   - `d282b79691087160d1c1d926f52e03b7c1219570` `新增迁移交接文档`
   - `02fc348043d536e1b01fe37b8789fd16e3eadbb6` `新增入库质量检查`
   - `ebc09ea6adadcb9259ca2cbc67bc9da5c8cd51fc` `新增控制值范围与任务覆盖校验`
@@ -215,6 +241,32 @@ MIGRATION_HANDOFF_v1.md
 - 暂存时 Git 提示 `warning: in the working copy of 'MIGRATION_HANDOFF_v1.md', LF will be replaced by CRLF the next time Git touches it`（Windows 换行转换提示，不影响内容）。
 - 提交后再次确认 `.env`、本地 `application.yaml`、`iot-code.jpg`、`data/dead-letter` 均未被 Git 跟踪。
 
+### 4.4 `a003481` 提交内容（Testcontainers 测试基础设施，已提交）
+提交统计：`9 files changed, 283 insertions(+), 8 deletions(-)`。
+
+已修改跟踪文件：
+```text
+README.md
+iot-platform/pom.xml
+iot-platform/src/test/java/org/lhy/iotplatform/IotPlatformApplicationTests.java
+modbus-driver/pom.xml
+modbus-driver/src/test/java/org/lhy/modbusdriver/ModbusDriverApplicationTests.java
+```
+
+新增文件：
+```text
+iot-platform/src/test/java/org/lhy/iotplatform/support/AbstractIntegrationTest.java
+iot-platform/src/test/resources/application-test.yaml
+modbus-driver/src/test/java/org/lhy/modbusdriver/support/AbstractIntegrationTest.java
+modbus-driver/src/test/resources/application-test.yaml
+```
+
+其他确认：
+- 该提交未包含生产代码、`sql/`、`docker-compose.yaml`、`.env`、本地 `application.yaml`、`iot-code.jpg`、死信目录等；
+- 提交前确认 `application-test.yaml` 未被 `.gitignore` 忽略（`.gitignore` 只忽略 `**/application.yaml`、`**/application.yml`，不匹配 `application-test.yaml`）；
+- 暂存按 9 个路径精确 `git add`，其余未跟踪文件未纳入；
+- 此前 `726ea02` 为“更新迁移交接文档至最新状态”提交，只修改本文件。
+
 ## 5. 关键文件、目录、入口、配置
 
 ### 5.1 项目结构
@@ -224,7 +276,7 @@ C:\Users\29307\Desktop\iot-project\
 ├── .env.example            # MYSQL_ROOT_PASSWORD=123456
 ├── .gitignore
 ├── README.md
-├── MIGRATION_HANDOFF_v1.md # 本交接文档（已提交并推送：d282b79）
+├── MIGRATION_HANDOFF_v1.md # 本交接文档（已提交并推送：d282b79、726ea02；本次状态更新另提交）
 ├── docker-compose.yaml
 ├── sql/
 │   ├── schema.sql          # 建库 + device_data 旧表结构
@@ -234,11 +286,15 @@ C:\Users\29307\Desktop\iot-project\
 │   ├── src/main/java/org/lhy/iotplatform/...
 │   ├── src/main/resources/application.example.yaml
 │   ├── src/main/resources/application.yaml   # 本地配置，Git 忽略
-│   └── src/test/java/org/lhy/iotplatform/...
+│   ├── src/test/java/org/lhy/iotplatform/...
+│   ├── src/test/java/org/lhy/iotplatform/support/AbstractIntegrationTest.java
+│   └── src/test/resources/application-test.yaml
 └── modbus-driver/
     ├── pom.xml
     ├── src/main/java/org/lhy/modbusdriver/...
-    └── src/main/resources/application.example.yaml / application.yaml（后者 Git 忽略）
+    ├── src/main/resources/application.example.yaml / application.yaml（后者 Git 忽略）
+    ├── src/test/java/org/lhy/modbusdriver/support/AbstractIntegrationTest.java
+    └── src/test/resources/application-test.yaml
 ```
 
 ### 5.2 平台侧关键类
@@ -371,6 +427,36 @@ C:\Users\29307\Desktop\iot-project\
   - `iot.ingest.quality`：`refresh-interval-ms: 30000`、`negative-cache-ttl-ms: 5000`、`summary-interval-ms: 60000`
 - 两个项目的 `application.example.yaml` 都不会被 Spring Boot 自动加载；只有复制/重命名为本地 `application.yaml` 才生效。本地 `application.yaml` 已存在，禁止覆盖，禁止提交。
 
+### 5.6 测试基础设施（`a003481`，Testcontainers）
+- `iot-platform/src/test/java/org/lhy/iotplatform/support/AbstractIntegrationTest.java`
+  - `@SpringBootTest` + `@ActiveProfiles("test")`；子类 `IotPlatformApplicationTests` 继承。
+  - 静态单例容器（测试类加载时 `static { MYSQL.start(); EMQX.start(); }`）：
+    - `MYSQL`：`MySQLContainer`，`mysql:8.0`，库 `iot_platform`，用户名/密码 `test`/`test`，`TZ=Asia/Shanghai`；用 `MountableFile.forClasspathResource("db/schema.sql")` → `/docker-entrypoint-initdb.d/01_schema.sql`、`db/02_device_task.sql` → `/docker-entrypoint-initdb.d/02_device_task.sql` 初始化（不用 `withInitScript`，原因见 9.1）。
+    - `EMQX`：`GenericContainer`，`emqx/emqx:6.3.3`，暴露 1883，`Wait.forListeningPorts(1883)`，启动超时 90 秒。
+  - `@DynamicPropertySource` 注入：
+    - `spring.datasource.url` = `jdbc:mysql://<host>:<随机映射端口>/iot_platform?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true`
+    - `spring.datasource.username/password` 来自容器
+    - `iot.mqtt.broker-url` = `tcp://<host>:<随机映射端口>`
+  - `IotPlatformApplicationTests`：`contextLoads()` + `testcontainersProvideDatabaseAndBroker()`，断言数据源 URL 含随机映射端口且不含 `:3307/`、`device`/`device_point`/`collection_task` 种子数据存在（`sim-01` 启用、点位 `value`、任务 1 条）、MQTT URL 等于容器地址且映射端口 ≠ 1883。
+- `iot-platform/src/test/resources/application-test.yaml`
+  - 完整测试配置（`spring.application.name: iot-platform`、占位 datasource `127.0.0.1:3306` 与 MQTT `tcp://127.0.0.1:1883`，运行时被 `@DynamicPropertySource` 覆盖）；
+  - `mybatis-plus.configuration.map-underscore-to-camel-case: true`、`log-impl: NoLoggingImpl`；
+  - `iot.mqtt`：`subscriber-client-id: iot-platform-test-sub`、`publisher-client-id-prefix: iot-platform-test-pub-`、`data-topic: device/+/data`、`qos: 1`；
+  - `iot.ingest`：`batch-size: 100`、`flush-interval-ms: 500`、`retry-base-backoff-ms: 1000`、`retry-max-backoff-ms: 30000`、`record-max-attempts: 3`、`queue-capacity: 10000`、`dead-letter-dir: target/test-dead-letter`；
+  - `iot.ingest.quality`：`refresh-interval-ms: 30000`、`negative-cache-ttl-ms: 5000`、`summary-interval-ms: 60000`。
+- `modbus-driver/src/test/java/org/lhy/modbusdriver/support/AbstractIntegrationTest.java`
+  - `@SpringBootTest` + `@ActiveProfiles("test")`；
+  - 静态 `EMQX`（`emqx/emqx:6.3.3`，同平台侧）；静态 `HttpServer` 配置桩绑定 `127.0.0.1:0`（随机端口），`/api/collector/config` 返回 `{"version":"test-empty","generatedAt":"2026-12-16T00:00:00Z","devices":[]}`，每次请求 `CONFIG_REQUEST_COUNT` 自增；
+  - `@DynamicPropertySource` 注入 `iot.mqtt.broker-url` 与 `iot.collector.config-url=http://127.0.0.1:<随机端口>/api/collector/config`；
+  - `ModbusDriverApplicationTests`：`contextLoads()` + `testcontainersProvideBrokerAndConfigStub()`，断言 broker URL 等于容器地址且映射端口 ≠ 1883、config URL 为配置桩地址且不含 `8080`、`CONFIG_REQUEST_COUNT >= 1`、`taskRegistry.findPoint("sim-01", "value") == null`。
+- `modbus-driver/src/test/resources/application-test.yaml`
+  - `spring.application.name: modbus-driver`；`iot.collector.config-url: http://127.0.0.1:18080/api/collector/config`（占位，运行时被覆盖）、`refresh-interval-ms: 300000`、`request-timeout-ms: 3000`、`device-lock-wait-ms: 1000`、`scheduler-pool-size: 4`、`shutdown-join-timeout-ms: 6000`、`reconnect-base-backoff-ms: 1000`、`reconnect-max-backoff-ms: 30000`；`iot.mqtt.broker-url: tcp://127.0.0.1:1883`（占位）、`client-id: modbus-driver-test`、`qos: 1`。
+- 构建与清理：
+  - `iot-platform/pom.xml` 的 `<testResources>` 把 `${project.basedir}/../sql` 复制到 `target/test-classes/db/`（已核对含 `schema.sql`、`02_device_task.sql`）；
+  - 测试不改动本地库、`iot-platform/data`、死信目录；运行后未生成 `iot-platform/data` 或 `target/test-dead-letter`；
+  - 容器使用随机映射端口（例如平台 MySQL `2531`、平台 EMQX `2608`、驱动 EMQX `2644`），与 Compose 端口/命名卷互不影响；
+  - 容器由 Testcontainers Ryuk 清理，Maven 退出后数秒内可能仍可见，约 10 秒内自动消失，不要手工删除。
+
 ## 6. 构建/运行/测试命令及当前结果
 
 ### 6.1 常规启动命令（README）
@@ -394,7 +480,40 @@ cd modbus-driver && mvn spring-boot:run
 
 ### 6.2 单元测试与全量测试结果
 
-#### 6.2.1 全量测试（2026-12-16 15:32 重跑，最新结果）
+#### 6.2.1 全量测试（2026-12-17 最新结果，Testcontainers 自包含）
+执行命令（提交 `a003481` 之后执行，两个模块各自全量 `mvn -B test`，连续执行两轮）：
+```bash
+cd "/c/Users/29307/Desktop/iot-project/iot-platform" && mvn -B test
+cd "/c/Users/29307/Desktop/iot-project/modbus-driver" && mvn -B test
+```
+前提：Docker Desktop 正在运行；不需要手动启动/初始化本地 MySQL 或 EMQX，不读取本地 `application.yaml`。
+结果：两轮两个模块均 `BUILD SUCCESS`（EXIT=0）；每轮合计 **48 个测试，0 失败、0 错误、0 跳过**。测试日志写在临时文件 `/tmp/tc-platform.log`、`/tmp/tc-driver.log`（第一轮）、`/tmp/tc-platform-2.log`、`/tmp/tc-driver-2.log`、`/tmp/tc-platform-app.log`（第二轮，均不属于仓库）。当前 `target/surefire-reports/` 为第二轮结果（报告时间 2026-12-17 12:28:10~12:28:52）。
+
+| 模块 | 测试类 | Tests run | Failures | Errors | Skipped |
+|---|---|---:|---:|---:|---:|
+| iot-platform | `DataSubscriberTest` | 1 | 0 | 0 | 0 |
+| iot-platform | `IngestDeviceRegistryTest` | 7 | 0 | 0 | 0 |
+| iot-platform | `IngestMessageValidatorTest` | 6 | 0 | 0 | 0 |
+| iot-platform | `IngestQualityMonitorTest` | 4 | 0 | 0 | 0 |
+| iot-platform | `IotPlatformApplicationTests` | 2 | 0 | 0 | 0 |
+| iot-platform | `PointValueValidatorTest` | 7 | 0 | 0 | 0 |
+| iot-platform | `TaskCoverageValidatorTest` | 8 | 0 | 0 | 0 |
+| **iot-platform 小计** | | **35** | **0** | **0** | **0** |
+| modbus-driver | `ModbusDriverApplicationTests` | 2 | 0 | 0 | 0 |
+| modbus-driver | `PointDecoderTest` | 6 | 0 | 0 | 0 |
+| modbus-driver | `PointEncoderTest` | 5 | 0 | 0 | 0 |
+| **modbus-driver 小计** | | **13** | **0** | **0** | **0** |
+| **合计** | | **48** | **0** | **0** | **0** |
+
+本次全量运行的关键事实（隔离证据）：
+- 平台上下文测试使用 Testcontainers 随机端口：容器日志例如 `Container is started (JDBC URL: jdbc:mysql://localhost:2531/iot_platform)`、MQTT `tcp://localhost:2608`；驱动上下文测试 MQTT 为 `tcp://localhost:2644`；均不是 Compose 的 `3307`/`1883`；激活 profile 为 `test`。
+- 驱动配置来自测试桩：`TaskRegistry : 应用采集配置 version=test-empty devices=0 tasks=0 skipped=0`、`CollectorRuntime : 采集驱动启动完成`；测试断言配置桩请求次数 ≥ 1；日志中不再出现对 8080 的访问或 401。
+- 容器启动阶段平台约 20~22 秒、驱动约 11~13 秒（含拉取/启动容器与 Spring 上下文）。
+- 测试结束后未生成本地 `iot-platform/data`、`iot-platform/target/test-dead-letter`；未改动本地数据库（`my-mysql`）数据；未改动项目容器。
+- Maven 退出后数秒内 `docker ps` 可能仍显示随机命名的 `emqx/emqx:6.3.3` 与 `testcontainers-ryuk-*` 容器，约 10 秒内由 Ryuk 自动清理（已观察到清理后仅剩项目容器），不要手工删除。
+- `modbus-driver` 构建仍输出 `jlibmodbus` 的 `javax.comm:comm` 非致命模型 ERROR（见 9.1），不影响 `BUILD SUCCESS`。
+
+#### 6.2.2 历史记录：全量测试（2026-12-16 15:32，本地基础设施依赖，已被 6.2.1 取代）
 执行命令（交接文档提交 `d282b79` 之后执行，两个模块各自全量 `mvn -B test`）：
 ```bash
 cd "/c/Users/29307/Desktop/iot-project/iot-platform" && mvn -B test
@@ -418,13 +537,13 @@ cd "/c/Users/29307/Desktop/iot-project/modbus-driver" && mvn -B test
 | **modbus-driver 小计** | | **12** | **0** | **0** | **0** |
 | **合计** | | **46** | **0** | **0** | **0** |
 
-本次全量运行的关键事实：
+本次全量运行的关键事实（历史；该轮依赖本地 MySQL/EMQX 与默认 8080，现已由 Testcontainers 版本取代）：
 - `IotPlatformApplicationTests.contextLoads` 本次实际重跑通过（日志时间 15:32:14~15:32:17，日志原文 `Started IotPlatformApplicationTests in 3.417 seconds`）：连接本地 MySQL（`HikariPool-1 - Start completed`）与 EMQX（`MQTT 发布客户端已连接`、`DataSubscriber` 订阅 `device/+/data`）；运行期间无数据拒收/注册表异常日志，未生成 `iot-platform/data` 或死信文件。
 - `ModbusDriverApplicationTests.contextLoads` 本次实际重跑通过（日志时间 15:32:25~15:32:27，日志原文 `Started ModbusDriverApplicationTests in 1.556 seconds`）：连接 MQTT 并订阅 `device/+/cmd`；按本地配置请求默认 `config-url=http://localhost:8080/api/collector/config` 时，被 8080 端口上无关项目 `TomShopApplication` 返回 `401 Unauthorized`，`CollectorConfigLoader` 记录 WARN `拉取采集配置失败，保留上一版配置: org.springframework.web.client.HttpClientErrorException$Unauthorized: 401 : ...`，测试仍通过，未调度任何采集任务、未写库。
 - 测试进程（PID 44360、41928）随 Maven 结束已退出；8081 端口未监听。
 - `modbus-driver` 构建时 Maven 输出非致命模型警告：`[WARNING] The POM for com.intelligt.modbus:jlibmodbus:jar:1.2.9.7 is invalid ...` 及 `[ERROR] 'dependencies.dependency.systemPath' for javax.comm:comm:jar must specify an absolute path but is ${project.basedir}/lib/comm.jar`；这是 jlibmodbus 传递依赖 `javax.comm` 的已知模型问题，不影响 `BUILD SUCCESS`。
 
-#### 6.2.2 历史记录：当前阶段 targeted 单元测试（提交前执行）
+#### 6.2.3 历史记录：入库质量阶段 targeted 单元测试（2026-12-16 提交前执行）
 执行命令（提交前已完成）：
 ```bash
 cd "/c/Users/29307/Desktop/iot-project/iot-platform"
@@ -443,7 +562,7 @@ mvn -q -Dtest=IngestDeviceRegistryTest,IngestMessageValidatorTest,IngestQualityM
 | `TaskCoverageValidatorTest` | 8 | 0 | 0 | 0 |
 | **合计（本次显式 -Dtest 的 6 类）** | **33** | **0** | **0** | **0** |
 
-说明：上述 33 个测试已包含在 6.2.1 的全量结果中；`IotPlatformApplicationTests` 的旧报告（2026-12-14 15:24:09）已被本次全量运行覆盖，Surefire 报告中该类的 Tests run 为 1、Failures 0。
+说明：上述 33 个测试已包含在 6.2.2 的 46 个全量结果和 6.2.1 的 48 个全量结果中；`IotPlatformApplicationTests` 的旧报告（2026-12-14 15:24:09）已被后续全量运行覆盖。
 
 ### 6.3 打包结果
 此前执行：
@@ -495,7 +614,7 @@ taskkill //F //PID <日志中真实的 Windows PID>
 ### 6.5 提交/推送命令（已完成）
 ```bash
 cd "/c/Users/29307/Desktop/iot-project"
-# 按路径暂存 17 个文件（6 修改 + 11 新增）后
+# 入库质量阶段：按路径暂存 17 个文件（6 修改 + 11 新增）后
 git commit -m "新增入库质量检查"
 git push origin main
 # 结果：ebc09ea..02fc348  main -> main
@@ -506,24 +625,36 @@ git commit -m "新增迁移交接文档"
 git push origin main
 # 结果：02fc348..d282b79  main -> main
 
-# 本次：将交接文档更新为最新状态（仅修改 MIGRATION_HANDOFF_v1.md）
+# 交接文档第一次状态更新（仅修改 MIGRATION_HANDOFF_v1.md）
 git add MIGRATION_HANDOFF_v1.md
 git commit -m "更新迁移交接文档至最新状态"
 git push origin main
-# 结果：d282b79..<本次提交>  main -> main
+# 结果：d282b79..726ea02  main -> main
+
+# 本次：Testcontainers 测试基础设施（按 9 个路径暂存：5 修改 + 4 新增）
+git commit -m "新增 Testcontainers 测试基础设施"
+# 结果：提交 a00348110375c0ddcd23b21d6e46a1b60792e999
+
+# 本次：交接文档状态更新（仅修改 MIGRATION_HANDOFF_v1.md）
+git add MIGRATION_HANDOFF_v1.md
+git commit -m "更新迁移交接文档至最新状态"
+git push origin main
+# 结果：726ea02..<本次文档提交>  main -> main（含 a003481 与本次文档提交）
 ```
 
 ## 7. 当前状态：能运行什么、不能运行什么、已知报错
 
-### 7.1 当前运行状态
-- 代码仓库：`d282b79`（`新增迁移交接文档`）之上为本次文档状态更新提交；`origin/main` 同步；已跟踪文件无未提交修改，无未跟踪文件，工作区干净。
-- Docker 项目容器（2026-12-16 15:31 左右 `docker ps` 核对）：`my-mysql`、`my-emqx`、`my-modbus-sim` 正在运行（另有无关 `docker-*` 容器，不要操作）。提交/推送/测试/更新文档期间未改动容器状态。
-- 临时平台（8081）和临时驱动（Windows PID 27596 / 31412）已停止；8081 端口当前未监听（全量测试后再次确认）。
-- 本地 8080 端口：已核对，由无关项目 `com.tom.tomshop.TomShopApplication`（`G:\projects\develop\jdk\bin\java.exe`，Windows PID 41536）监听，不是 `iot-platform`；`iot-platform` 默认 8080 与驱动当前均未在本机运行。全量测试期间驱动上下文测试向 8080 拉取采集配置收到该项目的 `401`（详见 6.2.1），未影响测试结果。
-- 全量测试后工作区未产生 `iot-platform/data` 或死信文件；测试日志在 `/tmp/iot-platform-full-test.log`、`/tmp/modbus-driver-full-test.log`（临时文件，不属于仓库）。
-- 当前没有正在运行的已知报错；临时验证发现的异常/失败见第 9 节。
+### 7.1 当前运行状态（2026-12-17 文档更新时核对）
+- 代码仓库：本次文档状态更新提交（只改本文件）位于 `a003481`（`新增 Testcontainers 测试基础设施`）之上；`origin/main` 同步；已跟踪文件无未提交修改，无未跟踪文件，工作区干净。
+- Docker：2026-12-17 提交前核对时 Docker Desktop **未运行**（`docker ps` 报 `npipe:////./pipe/dockerDesktopLinuxEngine ... cannot find the file specified`），`3307/1883/8080/8081` 均无监听；此前 Testcontainers 测试期间（12:28:10~12:28:52）Docker 可用，说明只是当前被关闭/未启动。下一次跑 `mvn test` 或本地链路前需先启动 Docker Desktop。
+- 2026-12-16 15:31 历史核对：项目容器 `my-mysql`、`my-emqx`、`my-modbus-sim` 正在运行（另有无关 `docker-*` 容器，不要操作）；提交/推送/测试/更新文档期间未改动容器状态。
+- 8080 端口：2026-12-17 当前未监听（`netstat` LISTENING 无匹配）；历史上 2026-12-16 由无关项目 `TomShopApplication` 占用并返回 401，该问题已通过驱动测试配置桩消除。
+- 临时平台（8081）/临时驱动/PID 文件：无运行中的本项目临时进程；当前 8081 未监听。
+- 工作区未产生 `iot-platform/data` 或死信文件；测试日志在 `/tmp/tc-platform.log`、`/tmp/tc-driver.log`、`/tmp/tc-platform-2.log`、`/tmp/tc-driver-2.log`、`/tmp/tc-platform-app.log`（临时文件，不属于仓库）。
+- 当前没有正在运行的已知报错；Testcontainers 阶段踩坑见第 9 节。
 
-### 7.2 当前数据库状态（停写前只读查询，清理后）
+### 7.2 当前数据库状态（最近一次核对为 2026-12-16 停写前只读查询；2026-12-17 因 Docker 未运行未再核对）
+该阶段未改动本地数据库；Testcontainers 测试使用独立临时 MySQL 容器，不写入本地库。最近一次核对状态：
 表结构与数据状态未修改；临时测试点位 `verify-temp` 已删除，合成测试值已清理：
 - `device`：
   - `sim-01`，`enabled=1`。
@@ -576,7 +707,9 @@ git push origin main
 
 ### 7.4 已知报错/异常汇总
 - 当前代码无已知编译/运行错误。
-- 历史失败/报错详见第 9 节；其中 `curl` 发送中文 JSON 返回 400、`quantity` 列不存在、`ls data/dead-letter` 目录不存在均为已解决/预期情况，不是当前代码缺陷。
+- Testcontainers 阶段出现过的失败（Testcontainers 1.19.8 与 Docker 29 不兼容、`withInitScript` 多脚本只执行最后一个）均已解决，详见 9.1；属于已解决的历史问题，不是当前缺陷。
+- 更早历史失败/报错详见第 9 节；其中 `curl` 发送中文 JSON 返回 400、`quantity` 列不存在、`ls data/dead-letter` 目录不存在均为已解决/预期情况，不是当前代码缺陷。
+- 当前环境注意：Docker Desktop 未运行，此时运行 `mvn test` 会因 Testcontainers 无法连接 Docker 而失败；启动 Docker Desktop 后即可恢复自包含测试。
 
 ## 8. 已确认事实与关键决策
 
@@ -588,14 +721,14 @@ git push origin main
 - 【代码事实】设备/点位增删改的实际方法发布 `DeviceConfigChangedEvent`，任务增删改不发布；`@TransactionalEventListener(phase = AFTER_COMMIT, fallbackExecution = true)` 触发刷新。
 - 【代码事实】`IngestQualityMonitor` 按原因计数；WARN 60 秒节流，输出 `suppressed`；汇总 60 秒间隔按增量输出，空闲不输出。
 - 【代码事实】平台侧控制校验链路：设备启用 → 点位启用 → `writable=true` → `TaskCoverageValidator` → `PointValueValidator` → MQTT 发布；当前无执行 ACK。
-- 【代码事实】当前阶段没有修改 `sql/` 与 `modbus-driver/`；本次提交只包含平台侧、测试、README、示例配置，共 17 个文件。
-- 【代码事实】当前仓库状态（交接文档提交 + 全量测试后）：
-  - `main` 与 `origin/main` 同步在 `d282b79691087160d1c1d926f52e03b7c1219570`（`新增迁移交接文档`，其前一个提交为 `02fc348` 入库质量检查）；本文件随后以“更新迁移交接文档至最新状态”提交推送，`HEAD` 完整 SHA 以 `git log -1` 为准；
+- 【代码事实】入库质量阶段没有修改 `sql/` 与 `modbus-driver/`，提交 `02fc348` 共 17 个文件（平台侧、测试、README、示例配置）。
+- 【代码事实】Testcontainers 阶段（`a003481`）只修改/新增测试相关文件、两个 `pom.xml` 与 `README.md`，共 9 个文件（5 修改 + 4 新增）；未修改生产代码、`sql/`、`docker-compose.yaml`、本地配置。
+- 【代码事实】当前仓库状态（Testcontainers 提交 + 全量测试 + 本次文档更新后）：
+  - `a00348110375c0ddcd23b21d6e46a1b60792e999`（`新增 Testcontainers 测试基础设施`）位于 `726ea02`（`更新迁移交接文档至最新状态`）之上，再往前为 `d282b79`（`新增迁移交接文档`）与 `02fc348`（`新增入库质量检查`）；本文件随后以“更新迁移交接文档至最新状态”提交并与 `a003481` 一并推送，`HEAD` 完整 SHA 以 `git log -1` 为准；
   - 交接文档 `MIGRATION_HANDOFF_v1.md` 已纳入 Git 跟踪，工作区干净、无未跟踪文件；
-  - 两个模块全量 `mvn -B test` 已重跑并通过：46/46（iot-platform 34 个，modbus-driver 12 个），0 失败/错误/跳过；详见 6.2.1；
-  - 临时 8081 端口未监听；8080 由无关的 `TomShopApplication` 占用，`iot-platform`/驱动未在本机运行；
-  - 数据库保留原始 `sim-01/value` 配置、任务 1，临时 `verify-temp` 已删除，未留死信目录（全量测试未新增数据或死信）；
-  - 项目三个 Docker 容器（`my-mysql`、`my-emqx`、`my-modbus-sim`）保持运行。
+  - 两个模块全量 `mvn -B test` 已连续两轮通过（每轮 48/48：iot-platform 35 个，modbus-driver 13 个），0 失败/错误/跳过；最近一轮 Surefire 报告时间 2026-12-17 12:28:10~12:28:52，详见 6.2.1；
+  - 当前 Docker Desktop 未运行、`3307/1883/8080/8081` 无监听（2026-12-17 文档更新时核对）；本地数据库保留原始 `sim-01/value` 配置、任务 1，临时 `verify-temp` 已删除，未留死信目录；
+  - 2026-12-16 15:31 时项目三个 Docker 容器（`my-mysql`、`my-emqx`、`my-modbus-sim`）在运行；2026-12-17 因 Docker Desktop 未运行未能复核容器状态。
 
 ### 8.2 已做决策及理由（对话意图/预览确认）
 - **校验前置到入队前**：避免非法/未知数据占用 `ConcurrentLinkedQueue` 容量、污染 `device_data`，并保证质量拒绝不进死信；死信仅用于“数据已通过质量检查但持久化失败、可重放”的场景。
@@ -608,6 +741,13 @@ git push origin main
 - **之前阶段已经确定的策略**：连接故障整批回队指数退避不消耗单条重试次数；数据故障逐条隔离，单条最多 3 次后写本地 JSONL 死信；有界队列淘汰最旧记录；批量插入由 `TransactionTemplate` 包裹。
 - **控制校验顺序**：先做静态存在/启用/可写/覆盖校验，再做数值范围换算校验，最后才发布 MQTT；平台与驱动双重校验；当前接口返回成功仅表示已发布，不表示设备执行成功。
 - **优雅关闭**：驱动先停配置加载/调度线程池/MQTT，再关闭 Modbus 连接；关闭连接获取锁采用限时 `tryLock`，超时记录日志并放弃，防止被网络阻塞的采集线程拖死关闭流程。
+- **先做 Testcontainers 再考虑 CI/后续集成测试**（用户选中“从 Testcontainers 开始”）：让上下文测试不依赖本机 MySQL/EMQX 和 8080 状态，为后面的 CI 与 ACK/安全集成测试打基础。
+- **Testcontainers 版本覆盖为 1.21.4**：Spring Boot 3.3.5 默认管理 1.19.8，与 Docker 29（最低 API 1.40）不兼容；在两个 `pom.xml` 用 `<testcontainers.version>1.21.4</testcontainers.version>` 覆盖，不升级 Spring Boot。
+- **SQL 脚本通过 `/docker-entrypoint-initdb.d/` 初始化**：`withInitScript` 多次调用只执行最后一个脚本导致 `device_data` 表不存在；改为 `MountableFile` 分别复制为 `01_schema.sql`、`02_device_task.sql`，并用 Maven `<testResources>` 把仓库 `sql/` 复制到测试 classpath 的 `db/`，复用同一份脚本。
+- **测试配置副本命名为 `application-test.yaml`**：`.gitignore` 忽略 `**/application.yaml` 与 `**/application.yml`，命名成 `application-test.yaml` 才能入库且不影响本地配置。
+- **EMQX 镜像固定为 `emqx/emqx:6.3.3`**：与本机 `my-emqx` 实际版本一致，避免 `latest` 漂移；只暴露 1883 并等待端口就绪，不映射 Dashboard 端口。
+- **驱动上下文测试使用 JDK `HttpServer` 配置桩**：绑定 `127.0.0.1:0` 返回空 `CollectorConfigResponse`，避免访问被无关项目占用的 8080；可断言请求计数 ≥ 1，证明驱动确实拉取了配置。
+- **静态单例容器 + 随机端口 + Ryuk**：每个测试 JVM 只启动一次容器；不映射固定端口、不使用 Compose 命名卷，因此与本地基础设施并行不冲突；清理交给 Ryuk，不手工 `docker rm`。
 
 ## 9. 失败尝试与禁区（很重要）
 
@@ -646,14 +786,36 @@ git push origin main
    - 摘要写“32 个 targeted tests passed”；实际 Surefire 报告 6 个 targeted 测试类合计 **33** 个测试（1+7+6+4+7+8=33）。应以 33 为准。
 10. **临时测试数据污染**
     - 涉及 `verify-temp`、合成值 `555/557/558/559` 等；已在结束前删除，保留原始 `sim-01/value` 种子配置与历史旧数据。后续再做 E2E 必须记录并在结束时清理。
-11. **全量测试启动真实上下文时的外部依赖与 8080 端口 401**
+11. **全量测试启动真实上下文时的外部依赖与 8080 端口 401（历史，已在 Testcontainers 阶段解决）**
     - 事实（2026-12-16 15:32 全量 `mvn -B test` 日志）：`IotPlatformApplicationTests` 会连接本地 MySQL 与 EMQX（订阅 `device/+/data`）；`ModbusDriverApplicationTests` 会连接 MQTT（订阅 `device/+/cmd`）并按默认 `config-url=http://localhost:8080/api/collector/config` 拉取配置。
     - 现象：8080 上运行的是无关项目 `TomShopApplication`，对配置请求返回 `401 Unauthorized`（`{"code":401,"message":"请先登录后再操作",...}`），驱动记录 `WARN 拉取采集配置失败，保留上一版配置: ...HttpClientErrorException$Unauthorized: 401...`；测试仍通过，未调度任务、未写库、未产生死信。
     - 不要误判：该 401 不是 `iot-platform` 返回，也不是本项目代码缺陷；全量测试前需确认本地 MySQL/EMQX 可用，且知道 8080 可能是其他项目。
+    - 现状（`a003481` 之后）：已改为 Testcontainers + 测试配置 + 配置桩，不再连接本地 MySQL/EMQX、不访问 8080；保留此条仅作历史说明。
     - 另：`modbus-driver` 的 Maven 构建会输出 `[ERROR] 'dependencies.dependency.systemPath' for javax.comm:comm:jar must specify an absolute path but is ${project.basedir}/lib/comm.jar` 模型警告，属 jlibmodbus 传递依赖问题，不影响 `BUILD SUCCESS`，不要当作测试失败。
+12. **Testcontainers 1.19.8 与 Docker 29 不兼容**
+    - 现象：Testcontainers 1.19.8（Spring Boot 3.3.5 默认管理版本）报 `Could not find a valid Docker environment`，内部 `NpipeSocketClientProviderStrategy: failed with exception BadRequestException (Status 400: ...)`；Docker Server 29.8.0 的 APIVersion 为 1.56、MinAPIVersion 为 1.40。
+    - 处理：两个 `pom.xml` 增加 `<testcontainers.version>1.21.4</testcontainers.version>`；首次运行时下载 1.21.4 依赖（aliyunmaven）并拉取 `testcontainers/ryuk:0.12.0`、`emqx/emqx:6.3.3`。之后测试正常。
+    - 不要重复：不要回退为 Boot 默认的 1.19.8，也不要通过降级 Docker 解决。
+13. **`withInitScript` 多次调用只执行最后一个脚本**
+    - 现象：同时 `withInitScript("db/schema.sql")` 与 `withInitScript("db/02_device_task.sql")` 时只执行最后一个，报错 `Script execution failed (db/02_device_task.sql:8): EXECUTE stmt`，根因 `Table 'iot_platform.device_data' doesn't exist`。
+    - 处理：改用 `MountableFile.forClasspathResource("db/schema.sql")` → `/docker-entrypoint-initdb.d/01_schema.sql`、`db/02_device_task.sql` → `/docker-entrypoint-initdb.d/02_device_task.sql`。
+    - 不要重复：不要再对 `MySQLContainer` 连续多次调用 `withInitScript`。
+14. **Ryuk 清理延迟数秒（不是容器泄漏）**
+    - 现象：Maven 退出后数秒内 `docker ps -a` 仍能看到随机命名的 `emqx/emqx:6.3.3` 容器和 `testcontainers-ryuk-*` 容器。
+    - 处理：等待约 10 秒后再次查看即消失，只剩项目容器；这是 Ryuk 的回收延迟。
+    - 不要重复：不要误判为泄漏并手工删除，也不要因此去停/删其他容器。
+15. **当前 Docker Desktop 未运行**
+    - 2026-12-17 文档提交前核对：`docker ps` 报 `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine ... The system cannot find the file specified`；`3307/1883/8080/8081` 均无监听。
+    - 影响：此时运行 `mvn test`、`docker exec my-mysql ...` 等都会失败；需要用户先启动 Docker Desktop（并按需 `docker compose up -d` 启动本地项目容器）。
+    - 不要重复：不要在未确认 Docker 可用时反复重跑测试并误判为代码问题；也不要擅自修改 Docker 配置。
 
 ### 9.2 禁区/不要重复的动作
-- 未经预览和用户明确确认，不修改文件、不提交、不推送；用户已明确批准并完成 `02fc348`（入库质量代码）、`d282b79`（交接文档）及本次交接文档状态更新的提交推送，后续新改动（含对交接文档内容的修改）仍遵循先预览再确认。
+- 未经预览和用户明确确认，不修改文件、不提交、不推送；用户已明确批准并完成 `02fc348`（入库质量代码）、`d282b79` 与 `726ea02`（交接文档）、`a003481`（Testcontainers 测试基础设施）及本次交接文档状态更新的提交推送，后续新改动（含对交接文档内容的修改）仍遵循先预览再确认。
+- Testcontainers 阶段约束：不改生产代码、不改 `sql/`、不改 `docker-compose.yaml`、不写 CI 配置、不动本地 `.env`/`application.yaml`、不动现有项目容器；不要把本地 `application.yaml` 复制/改名为 `application-test.yaml`。
+- 不把 `**/application.yaml` 命名规则搞混：`application-test.yaml` 可以提交；本地 `application.yaml`/`application.yml` 仍禁止提交；不要改 `.gitignore` 让 `application.yaml` 可入库。
+- 不在 Docker Desktop 未运行时反复重跑测试或误判为代码失败；不手工清理 Ryuk 管理的随机命名容器；不操作无关容器。
+- 不把 Testcontainers 版本改回 1.19.8；不把 `withInitScript` 改回多次调用。
+- 不把 Testcontainers 单元/上下文测试说成“完整业务集成测试”：目前只验证上下文启动、容器连接、种子数据、配置桩拉取；入库回退/死信、控制指令链路等业务集成测试尚未编写。
 - 不提交/不暂存：`.env`、`iot-platform/.../application.yaml`、`modbus-driver/.../application.yaml`、`data/dead-letter/`、`iot-code.jpg`；不覆盖已有本地 `application.yaml`；不把 `.example.yaml` 改成自动加载名。
 - 不删除 MySQL 数据卷、不执行 `docker compose down -v`、不清空 `device_data` 历史数据；数据库测试数据清理前需确认范围并记录。
 - 不操作无关 Docker 容器（`docker-*` 等不是本项目容器）。
@@ -664,32 +826,32 @@ git push origin main
 - 不让被拒绝数据进入死信；不把质量拒绝和持久化失败混为一谈。
 - 不要把历史 `humidity`、`sim-02/temperature` 行误认为本次 E2E 残留或随意删除。
 - 不要重新运行临时 E2E 后忘记停止 8081 平台/驱动或遗留测试点位。
-- `MIGRATION_HANDOFF_v1.md` 已按用户明确要求提交入库（`d282b79`）；不要擅自把 `.env`、本地 `application.yaml`、死信目录、`iot-code.jpg` 等敏感/本地文件混入文档相关提交。
+- `MIGRATION_HANDOFF_v1.md` 已按用户明确要求提交入库（`d282b79`、`726ea02`，本次状态更新另提交）；不要擅自把 `.env`、本地 `application.yaml`、死信目录、`iot-code.jpg` 等敏感/本地文件混入文档相关提交。
 
 ## 10. 待办事项（按优先级）
 
 ### P0：已完成 / 新会话先确认
-1. **已完成：审阅并提交推送入库质量改动**
+1. **已完成：入库质量改动**
    - 用户已审阅，提交 `02fc348043d536e1b01fe37b8789fd16e3eadbb6`，已推送 `ebc09ea..02fc348 main -> main`；
    - 提交包含 17 个文件（6 修改 + 11 新增），未包含 `.env`、本地 `application.yaml`、死信目录或 `iot-code.jpg`。
-2. **已完成：保存、提交并推送交接文档**
-   - 本文件已保存到 `C:\Users\29307\Desktop\iot-project\MIGRATION_HANDOFF_v1.md`，并提交为 `d282b79691087160d1c1d926f52e03b7c1219570`（`新增迁移交接文档`），已推送 `02fc348..d282b79 main -> main`；
-   - 本次“更新迁移交接文档至最新状态”提交仅修改本文件，其 SHA 以 `git log -1` 为准。
-3. **已完成：全量测试**
-   - 2026-12-16 15:32 在两个模块分别执行全量 `mvn -B test`，均 `BUILD SUCCESS`；合计 46 个测试通过（iot-platform 34 个，含本次重跑的 `IotPlatformApplicationTests` 1 个；modbus-driver 12 个，含本次重跑的 `ModbusDriverApplicationTests` 1 个），0 失败/错误/跳过，详见 6.2.1；
-   - 测试依赖本地 MySQL/EMQX 运行（当时均可用）；未产生死信或数据库新增数据。
+2. **已完成：交接文档入库与状态更新**
+   - `MIGRATION_HANDOFF_v1.md` 提交为 `d282b79`（`新增迁移交接文档`，推送 `02fc348..d282b79`），随后更新为 `726ea02`（`更新迁移交接文档至最新状态`，推送 `d282b79..726ea02`）；
+   - 本次（2026-12-17）再次更新并提交，仅修改本文件，其 SHA 以 `git log -1` 为准，与 `a003481` 一并推送。
+3. **已完成：Testcontainers 测试基础设施**
+   - 用户预览确认后实施，提交 `a00348110375c0ddcd23b21d6e46a1b60792e999`（`新增 Testcontainers 测试基础设施`），9 个文件（5 修改 + 4 新增，283 insertions / 8 deletions）；
+   - 不含生产代码、`sql/`、`docker-compose.yaml`、`.env`、本地配置等；详见 1.3、4.4、5.6。
+4. **已完成：全量测试（两轮）**
+   - 2026-12-17 两个模块分别连续两轮全量 `mvn -B test`，均 `BUILD SUCCESS`；每轮 48 个测试通过（iot-platform 35 个，modbus-driver 13 个，含两个上下文测试类各 2 个），0 失败/错误/跳过，详见 6.2.1；
+   - 测试期间 Docker Desktop 可用；测试自包含，不写本地库、不生成死信；提交文档时 Docker Desktop 已不在运行。
 
 ### P1：下一阶段功能（等待用户选择，不得自行开工）
-- 选项 A：指令生命周期管理：控制指令 ID、设备 ACK、超时重试、执行状态查询；
-- 选项 B：WebSocket 实时看板/推送，并处理驱动 30 秒配置刷新带来的控制空窗；
-- 选项 C：接口安全模块：Spring Security + JWT + 过滤器 + RBAC，并在该阶段补审计记录；
-- 选项 D：死信重放与管理接口；
-- 选项 E：设备在线/离线检测（心跳/MQTT 遗嘱）与告警；
-- 选项 F：OpenAPI 文档、Testcontainers 集成测试、GitHub Actions CI；
-- 多驱动实例横向扩展按用户之前意向放到更后面。
+- 推荐下一项：**GitHub Actions CI**（在 Testcontainers 自包含测试基础上配置两个模块的构建/测试流水线；需确认推送与 CI 平台可用性）。
+- 之后建议顺序：接口安全（Spring Security + JWT + RBAC + 过滤器 + 审计接口）→ 设备在线/离线（心跳 + MQTT LWT，LWT 只覆盖驱动进程，设备级在线需驱动上报状态）→ 指令生命周期 ACK（命令 ID、设备 ACK、超时重试/状态查询；可依赖在线/离线展示，但不应强依赖）→ OpenAPI 文档。
+- 其他此前讨论的候选：WebSocket 实时看板/推送（含 30 秒配置刷新带来的控制空窗）；死信重放与管理接口；多驱动实例横向扩展放到更后面。
+- 用户只明确了下一阶段先做 Testcontainers，尚未确认 CI 或后续顺序；不得自行开工。
 
 ### P2：质量与工程化
-- 增加真实数据库集成测试/Testcontainers 覆盖 `REGISTRY_UNAVAILABLE`、负缓存过期刷新、死信写入与恢复；
+- 在 Testcontainers 基础上补业务集成测试：入库回退/死信写入与恢复、`REGISTRY_UNAVAILABLE`、负缓存过期刷新、控制指令发布链路等（当前测试仅覆盖上下文启动、容器连接、种子数据与配置桩）；
 - 视需求补充 E2E 脚本化验证，避免手工 `/tmp` helper 与清理遗漏；
 - 保持 README 与控制/质量行为同步；
 - 检查并处理无关历史数据是否保留（先问用户，不能擅自删）；
@@ -697,13 +859,13 @@ git push origin main
 
 ## 11. 开放问题/需要用户确认
 
-1. **下一阶段做哪一项？** 此前用户提出过指令生命周期、WebSocket、JWT/RBAC/审计、多驱动扩展等，但当前没有明确选定下一项。
-2. **交接文档是否纳入仓库？** 已解决：用户明确要求提交并推送，文档已以 `d282b79` 入库，本次状态更新也随文档提交；后续是否继续在仓库中维护该文档由用户决定。
+1. **下一阶段做哪一项？** 用户已选定并完成 Testcontainers；按讨论推荐下一项为 GitHub Actions CI，但用户尚未确认，不得自行开工。
+2. **交接文档是否纳入仓库？** 已解决：用户明确要求提交并推送，文档已以 `d282b79`、`726ea02` 入库，本次状态更新也随文档提交；后续是否继续在仓库中维护该文档由用户决定。
 3. **审计归属**：用户曾问“审计放在 Springsecurity+JWT+过滤器阶段再加可以吗”，目前看是按用户意向挂到安全阶段，但仍建议作为新会话确认项【对话意向，未最终书面冻结】。
 4. **30 秒配置刷新控制空窗**：用户提出“等封装 websoket 的时候来做”，是否作为下一阶段 WebSocket 范围的一部分，尚未最终确认。
-5. **全量 `mvn test` 与集成测试要求**：全量单元测试已于 2026-12-16 15:32 跑通（46/46，见 6.2.1）；是否需要进一步引入 Testcontainers/真实 DB 集成测试、是否将全量测试作为提交前硬性要求，尚未确认。
+5. **全量 `mvn test` 与集成测试要求**：Testcontainers 已接入，2026-12-17 连续两轮全量 `mvn -B test` 48/48 通过（见 6.2.1）；是否需要将全量测试作为提交前硬性要求、以及 CI 如何配置，尚未确认。Testcontainers 需要 Docker Desktop 运行。
 6. **历史数据保留策略**：当前 DB 还保留旧的 `sim-01/humidity`、`sim-02/temperature` 及 `sim-01/value` 历史行（含临时驱动运行产生的正常模拟数据）；是否应清理成演示基线数据，需要用户决定。
-7. **本地运行状态**：已核对 8080 被无关项目 `TomShopApplication` 占用，`iot-platform` 与驱动当前均未在本机运行，8081 空闲；新会话是否需要重新启动完整链路验证，需要确认。
+7. **本地运行状态**：2026-12-17 文档更新时 Docker Desktop 未运行，`3307/1883/8080/8081` 均无监听；此前 8080 由无关项目 `TomShopApplication` 占用。新会话是否需要重新启动 Docker Desktop / 完整链路验证，需要确认。
 8. **无关 Docker 容器**：机器上同时有 `docker-*` 一组容器，是否与用户其他项目有关未知；不要触碰。
 
 ## 12. 不确定或可能因压缩丢失的信息
@@ -728,8 +890,13 @@ git push origin main
 | E2E 基线、拒绝原因、临时点位/设备、20 条 flood 节流、60s 后 `suppressed=19`、清理结果 | 不能在当前仓库静态重放，但停写前已实际执行；最终只读核对确认：临时端口 8081 关闭、无 verify-temp 点、无死信目录、项目容器仍运行、DB 最终计数符合清理后状态 | 对话证据，最终状态一致；原始日志已删除无法复核全文 |
 | “不改 DB schema/FK、不改驱动” | 提交 `02fc348` 不涉及 `sql/`、不涉及 `modbus-driver/` | 一致 |
 | 测试后清理：临时点/合成值删除、临时进程停止 | 当前 DB 无 `verify-temp`、无 `555/557/558/559` 合成值；`verify-temp` 删除前 19 行及 4 个合成值共 23 行已清理；Docker 容器未停；临时 8081 不可达 | 一致 |
+| Testcontainers 版本覆盖 `1.21.4`（两个 `pom.xml`） | `iot-platform/pom.xml`、`modbus-driver/pom.xml` 均有 `<testcontainers.version>1.21.4</testcontainers.version>`；新增 test 依赖 `spring-boot-testcontainers`、`junit-jupiter`（平台另有 `mysql`） | 一致 |
+| 平台 `AbstractIntegrationTest`：`MySQLContainer`（`mysql:8.0`，`MountableFile` 复制 `db/schema.sql`、`db/02_device_task.sql` 到 `/docker-entrypoint-initdb.d/01_schema.sql`、`02_device_task.sql`）+ `GenericContainer` EMQX `emqx/emqx:6.3.3` + `@DynamicPropertySource` | 源码逐项核对一致；`<testResources>` 把 `${project.basedir}/../sql` 复制到 classpath `db/`，`target/test-classes/db/` 已确认含两个脚本 | 一致 |
+| 驱动 `AbstractIntegrationTest`：EMQX `emqx/emqx:6.3.3` + JDK `HttpServer` 配置桩（127.0.0.1 随机端口，空配置 JSON，请求计数） | 源码一致；测试日志确认 `version=test-empty devices=0 tasks=0 skipped=0`，请求计数 ≥ 1 | 一致 |
+| 两个 `application-test.yaml`、测试断言与 `IotPlatformApplicationTests`/`ModbusDriverApplicationTests` 各 2 个测试 | 源码与 Surefire 报告一致（平台 35、驱动 13）；测试日志确认随机端口（如 `2531`/`2608`/`2644`）、profile `test`、无 8080/401 | 一致 |
+| 全量测试最新结果 | 2026-12-17 两轮全量 `mvn -B test` 均 `BUILD SUCCESS`，每轮 48/48（iot-platform 35、modbus-driver 13），0 失败/错误/跳过；Surefire 报告时间 2026-12-17 12:28:10~12:28:52 | 已实际执行验证 |
 
-核对结论：**入库质量阶段实现与摘要高度一致；唯一明确事实性差异是测试数量（早期摘要 32 → targeted 实际 33，全量 46）；`pointKey` trim 的实现位置比摘要描述更具体（在 `DeviceDataConvert`）；E2E 原始日志已删除，只能依据停写前对话记录和最终环境状态复核。代码已于 2026-12-16 提交推送为 `02fc348`，交接文档提交推送为 `d282b79`；随后两模块全量 `mvn -B test` 46/46 通过，本次交接文档状态更新提交仅修改本文件。**
+核对结论：**入库质量阶段实现与摘要高度一致；唯一明确事实性差异是测试数量（早期摘要 32 → targeted 实际 33，全量 46）；`pointKey` trim 的实现位置比摘要描述更具体（在 `DeviceDataConvert`）；E2E 原始日志已删除，只能依据停写前对话记录和最终环境状态复核。Testcontainers 阶段（`a003481`）的文件、版本覆盖、容器定义、配置桩与测试结果已按仓库源码、Surefire 报告与运行日志逐项核对一致；随后全量 `mvn -B test` 两轮 48/48 通过。代码提交与文档提交推送后，以 `git log` 与 `git status` 为准。**
 
 ### 12.2 不确定或丢失信息
 - **上下文压缩次数**：我可见的是至少 1 次自动摘要注入；系统未暴露累计压缩次数及损失率/召回率，无法量化【不确定】。
@@ -739,8 +906,8 @@ git push origin main
 - **本地配置/凭据**：未读取本地 `.env` 与 `application.yaml` 内容，避免泄露；实际端口、密码和本地覆盖项可能与示例不同【不确定】；`docker-compose.yaml` 和示例配置中的值已核对。
 - **MySQL 卷名**：README 写明命名卷 `iot-project_mysql-data`，本次未执行 `docker volume ls` 复核【不确定】。
 - **驱动关闭历史实现细节**：用户曾要求 `collectThread.join(6000)`；当前代码实际为 `CollectorTaskScheduler` 使用 `ScheduledThreadPoolExecutor.awaitTermination(shutdownJoinTimeoutMs=6000)`，以及 `DeviceConnectionManager` 的 3 秒 `tryLock` 关闭逻辑；早期具体改动过程在摘要中未完整保留【不确定历史细节】。
-- **全量测试状态**：已于 2026-12-16 15:32 实际执行两模块全量 `mvn -B test`，46/46 通过（见 6.2.1）；Surefire 报告中 `IotPlatformApplicationTests` 与 `ModbusDriverApplicationTests` 均为本次运行结果，不再是旧报告。全量测试日志保存在 `/tmp/iot-platform-full-test.log`、`/tmp/modbus-driver-full-test.log`，属于临时文件，后续可能被清理【当前存在】。
-- **默认端口 8080 当前状态**：已核对 8080 由无关项目 `TomShopApplication`（Windows PID 41536）监听，非 `iot-platform`；`iot-platform` 默认 8080 与驱动当前均未在本机运行，8081 未监听。PID 可能随本项目外进程变化，新会话需重新核对【核对时间 2026-12-16 15:31~15:33】。
+- **全量测试状态（最新）**：2026-12-17 两轮全量 `mvn -B test` 实际执行，每轮 48/48 通过（见 6.2.1）；Surefire 报告为第二轮结果（2026-12-17 12:28:10~12:28:52）。日志在 `/tmp/tc-platform.log`、`/tmp/tc-driver.log`、`/tmp/tc-platform-2.log`、`/tmp/tc-driver-2.log`、`/tmp/tc-platform-app.log`，属于临时文件，后续可能被清理【测试时存在】。更早 2026-12-16 的 46/46 日志 `/tmp/iot-platform-full-test.log`、`/tmp/modbus-driver-full-test.log` 已被后续运行取代【可能已被清理】。
+- **Docker / 端口当前状态**：2026-12-17 文档更新时核对 Docker Desktop 未运行（npipe 不存在），`3307/1883/8080/8081` 无监听；`my-mysql` 等服务未验证是否运行。2026-12-16 15:31 时项目三容器在运行、8080 由无关项目 `TomShopApplication`（Windows PID 41536）监听。PID 与状态可能随本项目外进程变化，新会话需重新核对【核对时间 2026-12-17】。
 - **旧功能未在本轮重新验证**：控制接口、配置快照、驱动热更新等已在之前阶段验证/提交，本次只读检查源码与 README，未重新跑其完整 E2E【对话证据 + 代码事实，非本轮实测】。
 
 ## 13. 新会话开场建议（下一步先做什么）
@@ -749,29 +916,32 @@ git push origin main
    ```bash
    cd "/c/Users/29307/Desktop/iot-project"
    git status --short --branch
-   git log -4 --oneline
+   git log -5 --oneline
    ```
-   预期 `HEAD` 为交接文档相关提交（`d282b79` 或之后的文档更新提交）、`main...origin/main` 同步、工作区干净且无未跟踪文件。
-2. 当前入库质量代码（`02fc348`）与交接文档（`d282b79` 及状态更新提交）均已提交推送，不需要重复提交；先向用户确认下一阶段做哪项功能，在明确预览并确认前不要改代码或改交接文档。
-3. 测试现状：两模块全量 `mvn -B test` 已于 2026-12-16 15:32 通过（46/46）；如需重跑 targeted 测试（需 Maven/Java 环境）：
-   ```bash
-   cd iot-platform
-   mvn -q -Dtest=IngestDeviceRegistryTest,IngestMessageValidatorTest,IngestQualityMonitorTest,DataSubscriberTest,PointValueValidatorTest,TaskCoverageValidatorTest test
-   ```
-   如需重跑全量：分别在 `iot-platform`、`modbus-driver` 执行 `mvn -B test`；先确认本地 MySQL/EMQX 可用（上下文测试会真实连接），并知晓 8080 上非本项目服务会让驱动上下文测试记录拉取配置失败的 WARN（不影响通过，见 9.1 第 11 条）。
-4. 若继续当前话题，可先检查是否需要补跑 E2E（要记住重建临时 MQTT helper、测试后清理），并注意当前 DB 保留原配置与旧历史行。
-5. 保持所有约束：先预览再改、敏感文件不提交、禁止 `docker compose down -v` / 删除数据卷、不要操作无关容器（含 8080 上的 TomShopApplication 与 `docker-*` 容器）、Windows 进程用真实 PID + `taskkill //F //PID`、Git Bash 不要直接 `curl -d` 中文 JSON。
+   预期 `HEAD` 为本次交接文档状态更新提交，其下为 `a003481`（Testcontainers 测试基础设施）、`726ea02`、`d282b79`、`02fc348`；`main...origin/main` 同步、工作区干净且无未跟踪文件。
+2. 当前 Testcontainers（`a003481`）与交接文档更新均已提交推送，不需要重复提交。下一阶段按讨论建议为 GitHub Actions CI，但必须等用户明确确认并预览方案后再动手。
+3. 测试现状与重跑方式：
+   - Testcontainers 自包含测试需要 **Docker Desktop 运行**（2026-12-17 文档更新时未运行，启动后即可）：
+     ```bash
+     cd "/c/Users/29307/Desktop/iot-project/iot-platform" && mvn -B test
+     cd "/c/Users/29307/Desktop/iot-project/modbus-driver" && mvn -B test
+     ```
+   - 预期每轮合计 48 个测试（平台 35、驱动 13）；不需要本地 MySQL/EMQX，也不依赖 8080；
+   - 纯单元测试（不启动 Spring 上下文/Docker）可按需用 `-Dtest=...` 指定测试类；
+   - Maven 退出后若看到随机命名 emqx/ryuk 容器，等待约 10 秒让 Ryuk 清理，不要手工删。
+4. 若要本地启动完整链路（先征得用户同意并确认 Docker Desktop 已启动）：`docker compose up -d`，再按 README 启动平台/驱动；注意 8080 可能被无关项目占用，本地验证优先用 8081 等端口。
+5. 保持所有约束：先预览再改、敏感文件不提交、禁止 `docker compose down -v` / 删除数据卷、不要操作无关容器、Windows 进程用真实 PID + `taskkill //F //PID`、Git Bash 不要直接 `curl -d` 中文 JSON；测试/验证后清理临时数据与临时进程。
 
 ---
 
 ## 精简版交接包（≤800字）
 
-项目 `C:\Users\29307\Desktop\iot-project`。仓库 `https://github.com/changmenhaihu/IOT_lhy`，`main`，代码提交 `02fc348`（新增入库质量检查），交接文档提交 `d282b79`（新增迁移交接文档），之后为本次文档状态更新提交（只改本文件，SHA 见 `git log -1`）；均推送并同步 `origin/main`，工作区干净。
+项目 `C:\Users\29307\Desktop\iot-project`。仓库 `https://github.com/changmenhaihu/IOT_lhy`，`main`。最近提交：`02fc348` 入库质量检查、`d282b79` 新增交接文档、`726ea02` 更新交接文档、`a003481` 新增 Testcontainers 测试基础设施，本次为交接文档状态更新提交（只改 `MIGRATION_HANDOFF_v1.md`，SHA 见 `git log -1`）；均已推送并同步 `origin/main`，工作区干净。
 
-已提交入库质量检查（校验、注册表快照/事件刷新/负缓存、监控节流汇总、`iot.ingest.quality`）；拒绝数据不入队不写库不进死信；未改 `sql/`、驱动。交接文档 `MIGRATION_HANDOFF_v1.md` 已入库。
+Testcontainers 阶段：平台 MySQL 8.0（仓库 `sql/` 经 `<testResources>` 复制到 classpath `db/`，`MountableFile` 放入 `/docker-entrypoint-initdb.d/`）+ EMQX `emqx/emqx:6.3.3`；驱动 EMQX + JDK `HttpServer` 配置桩；`test` profile 用 `application-test.yaml`；`testcontainers.version` 覆盖为 1.21.4（Docker 29 要求 API ≥ 1.40）；未改生产代码/`sql/`/compose。
 
 约束：改代码/改文档/提交前先预览并获确认；不提交 `.env`、本地 `application.yaml`/`application.yml`、`data/dead-letter/`、`iot-code.jpg`；不覆盖本地配置；不删 MySQL 卷、不 `docker compose down -v`；不动无关 `docker-*` 容器；Windows 停 Java 用真实 PID `taskkill //F //PID`；Git Bash 不用中文 `curl -d` JSON。
 
-状态：全量 `mvn -B test` 46/46 通过（2026-12-16 15:32；iot-platform 34 含 contextLoads，modbus-driver 12 含 contextLoads）；targeted 33 个通过；E2E 覆盖主要拒绝原因、生命周期与节流，临时数据已清理、无死信；项目容器运行中，8081 空闲，8080 为无关 TomShopApplication；DB 保留 sim-01/value 与任务 1；`REGISTRY_UNAVAILABLE` 仅单测覆盖。
+状态：2026-12-17 两轮全量 `mvn -B test` 48/48 通过（平台 35、驱动 13），自包含不依赖本地库/8080；Ryuk 约 10 秒内清掉随机容器；测试未生成本地 data/死信。文档更新时 Docker Desktop 未运行、3307/1883/8080/8081 无监听；2026-12-16 项目容器曾在运行，本地 DB 保留 sim-01/value 与任务 1；业务集成测试（入库回退/死信、控制链路）尚未编写。
 
-下一步：只读 `git status/log`（预期工作区干净），不重复提交；确认下一阶段（指令 ACK/WebSocket/JWT+审计/死信重放/CI 等），先预览再实现。
+下一步：只读 `git status/log`，不重复提交；等用户确认下一阶段（建议 CI，其后安全/JWT/审计、在线离线与 LWT、ACK、OpenAPI），先预览再实现。
