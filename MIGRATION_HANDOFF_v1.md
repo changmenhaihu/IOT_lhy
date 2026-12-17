@@ -1,7 +1,7 @@
 # 迁移交接文档 v1
 
 > 生成/保存时间：2026-12-16  
-> 状态更新（2026-12-17，CI 阶段）：已新增 GitHub Actions CI，提交为 `fe3f0f399b94d4d4e371055751cd21c776037671`（短 SHA `fe3f0f3`，提交说明“新增 GitHub Actions CI”），包含 `.github/workflows/ci.yml` 与 `README.md`；本地按 CI 同命令 `mvn -B -ntp test` 验证两模块 35+13=48 通过（见 6.2.1）；GitHub Actions 首轮运行需推送后在 GitHub Actions 页面确认。本次文档状态更新作为独立提交位于 `fe3f0f3` 之后，只修改 `MIGRATION_HANDOFF_v1.md`，完整 SHA 以 `git log -1` 为准，并与 `fe3f0f3` 一并推送 `origin/main`。  
+> 状态更新（2026-12-17，CI 阶段）：已新增 GitHub Actions CI，提交为 `fe3f0f399b94d4d4e371055751cd21c776037671`（短 SHA `fe3f0f3`，提交说明“新增 GitHub Actions CI”），包含 `.github/workflows/ci.yml` 与 `README.md`；本地按 CI 同命令 `mvn -B -ntp test` 验证两模块 35+13=48 通过（见 6.2.1）；推送后 GitHub Actions 首轮运行（run `50011812148`）已通过：`test (modbus-driver)` 36s、`test (iot-platform)` 56s，日志确认 13+35 个测试全部通过。第一次文档状态更新作为独立提交位于 `fe3f0f3` 之后（`f54bacd`，已推送 `09a2153..f54bacd`）；随后补充记录 CI 首跑结果，作为第二次独立文档提交（完整 SHA 以 `git log -1` 为准）。  
 > 历史状态更新（2026-12-17，Testcontainers 阶段）：Testcontainers 测试基础设施已提交为 `a00348110375c0ddcd23b21d6e46a1b60792e999`（短 SHA `a003481`，提交说明“新增 Testcontainers 测试基础设施”）；两个模块全量 `mvn -B test` 连续两轮通过，每轮合计 48/48（见 6.2.1）。当时文档状态更新提交为 `09a2153`（`更新迁移交接文档至最新状态`）。  
 > 历史状态更新（2026-12-16 15:32）：交接文档 `MIGRATION_HANDOFF_v1.md` 已按用户要求提交为 `d282b79691087160d1c1d926f52e03b7c1219570`（短 SHA `d282b79`，提交说明“新增迁移交接文档”）并推送到 `origin/main`；随后执行两个模块全量 `mvn -B test`，46 个测试全部通过（见 6.2.2）。  
 > 历史状态更新（2026-12-16 15:31）：入库质量检查代码已由用户审阅，提交为 `02fc348043d536e1b01fe37b8789fd16e3eadbb6`（短 SHA `02fc348`，提交说明“新增入库质量检查”）并推送到 `origin/main`。  
@@ -9,7 +9,7 @@
 
 ## 0. 项目/任务一句话
 
-【代码事实】这是一个 Java 17 + Spring Boot 3.3.5 的工业物联网实践项目 `IOT_lhy`：`modbus-driver` 通过 Modbus TCP 采集设备数据并发布到 EMQX MQTT，`iot-platform` 订阅报文、执行入库质量校验并批量写入 MySQL，同时提供设备/点位/任务管理、历史查询和控制指令接口。当前阶段为 GitHub Actions CI（提交 `fe3f0f3`）：新增 `.github/workflows/ci.yml`，在 `ubuntu-latest` 上以矩阵并行运行 `iot-platform` 与 `modbus-driver` 的 `mvn -B -ntp test`（Temurin 17 + Maven 缓存），本地按同命令验证 48/48 通过（见 6.2.1），GitHub Actions 首轮结果待推送后确认。此前 Testcontainers 测试基础设施（`a003481`）、入库质量检查（`02fc348`）与交接文档（`d282b79`、`726ea02`、`09a2153`）均已完成并推送。下一阶段按讨论顺序建议为接口安全（Spring Security + JWT + RBAC + 过滤器 + 审计接口），等待用户确认。
+【代码事实】这是一个 Java 17 + Spring Boot 3.3.5 的工业物联网实践项目 `IOT_lhy`：`modbus-driver` 通过 Modbus TCP 采集设备数据并发布到 EMQX MQTT，`iot-platform` 订阅报文、执行入库质量校验并批量写入 MySQL，同时提供设备/点位/任务管理、历史查询和控制指令接口。当前阶段为 GitHub Actions CI（提交 `fe3f0f3`）：新增 `.github/workflows/ci.yml`，在 `ubuntu-latest` 上以矩阵并行运行 `iot-platform` 与 `modbus-driver` 的 `mvn -B -ntp test`（Temurin 17 + Maven 缓存），本地按同命令验证 48/48 通过（见 6.2.1），推送后 GitHub Actions 首轮运行（run `50011812148`）已确认通过（两个矩阵 job 成功，iot-platform 35、modbus-driver 13）。此前 Testcontainers 测试基础设施（`a003481`）、入库质量检查（`02fc348`）与交接文档（`d282b79`、`726ea02`、`09a2153`）均已完成并推送。下一阶段按讨论顺序建议为接口安全（Spring Security + JWT + RBAC + 过滤器 + 审计接口），等待用户确认。
 
 ## 1. 目标与范围
 
@@ -119,7 +119,7 @@
 9. CI 阶段经预览确认的附加边界：
    - 用户回复：“实验并验证后直接提交推送，同时更新交接文档”；
    - 新增 `.github/workflows/ci.yml`，仅小改 `README.md`；不改生产代码、两个 `pom.xml`、`sql/`、`docker-compose.yaml`、本地配置；
-   - GitHub Actions 首轮运行结果需推送后在 GitHub 页面确认，不能仅凭本地验证宣称 CI 已通过。
+   - GitHub Actions 首轮运行结果需推送后在 GitHub 页面确认，不能仅凭本地验证宣称 CI 已通过（推送后已确认 run `50011812148` 通过，见 5.7）。
 10. 环境/数据安全（此前对话约束，来自摘要）：
    - 未经确认不得删除 MySQL 数据卷或执行 `docker compose down -v`；
    - 不要影响本地原有 `application.yaml` 的启动；
@@ -186,18 +186,21 @@
   - fetch：`https://github.com/changmenhaihu/IOT_lhy`
   - push：`https://github.com/changmenhaihu/IOT_lhy`
 - 当前分支：`main`，跟踪 `origin/main`。
-- 当前 HEAD：
-  - 本次文档状态更新提交（只改 `MIGRATION_HANDOFF_v1.md`），完整 SHA 以 `git log -1` 为准；
-  - 其下为 CI 代码提交：`fe3f0f399b94d4d4e371055751cd21c776037671`（短 SHA `fe3f0f3`），提交说明：`新增 GitHub Actions CI`（2 个文件：`.github/workflows/ci.yml` 新增、`README.md` 修改）；
+- 当前 HEAD：本次 CI 阶段第二次文档补充提交（记录 Actions 首跑通过结果，只改 `MIGRATION_HANDOFF_v1.md`），完整 SHA 以 `git log -1` 为准；
+- 其下为 CI 阶段第一次文档状态更新提交：`f54bacdfd7285706929ae641401fe21483cce1cd`（短 SHA `f54bacd`），提交说明：`更新迁移交接文档至最新状态`（只改 `MIGRATION_HANDOFF_v1.md`）；
+- 再往下为 CI 代码提交：`fe3f0f399b94d4d4e371055751cd21c776037671`（短 SHA `fe3f0f3`），提交说明：`新增 GitHub Actions CI`（2 个文件：`.github/workflows/ci.yml` 新增、`README.md` 修改）；
   - 再往前为 Testcontainers 代码提交 `a00348110375c0ddcd23b21d6e46a1b60792e999`（`新增 Testcontainers 测试基础设施`）、文档提交 `09a2153`（`更新迁移交接文档至最新状态`）、`726ea02`（`更新迁移交接文档至最新状态`）、`d282b79691087160d1c1d926f52e03b7c1219570`（`新增迁移交接文档`）、`02fc348043d536e1b01fe37b8789fd16e3eadbb6`（`新增入库质量检查`）。
-- 推送结果（本次）：`09a2153..<本次文档提交> main -> main`（一并推送 `fe3f0f3` 与本次文档提交）；推送后 `git rev-list --left-right --count origin/main...HEAD` 预期输出 `0 0`，本地 `main` 与 `origin/main` 同步。
+- 推送结果（本次 CI 阶段）：
+  - 第一次推送：`09a2153..f54bacd main -> main`（一并推送 CI 代码提交 `fe3f0f3` 与第一次文档状态更新提交 `f54bacd`）；
+  - 第二次推送（记录 Actions 首跑结果）：`f54bacd..<本次文档提交> main -> main`（仅本次文档提交）；推送后 `git rev-list --left-right --count origin/main...HEAD` 预期输出 `0 0`，本地 `main` 与 `origin/main` 同步。
 - 历史推送结果：`726ea02..09a2153 main -> main`（Testcontainers 提交 + 文档更新）；`d282b79..726ea02 main -> main`（更新交接文档）；`02fc348..d282b79 main -> main`（交接文档）；`ebc09ea..02fc348 main -> main`（入库质量代码）。
 - 工作区状态：
   - 已跟踪文件无未提交修改，无未跟踪文件；`MIGRATION_HANDOFF_v1.md` 已纳入 Git 跟踪。
 - 最近提交记录：
-  - （本次文档状态更新提交：仅修改 `MIGRATION_HANDOFF_v1.md`，SHA 以 `git log -1` 为准）
+  - （本次文档补充提交：仅修改 `MIGRATION_HANDOFF_v1.md`，SHA 以 `git log -1` 为准）
+  - `f54bacdfd7285706929ae641401fe21483cce1cd` `更新迁移交接文档至最新状态`（CI 阶段第一次文档更新）
   - `fe3f0f399b94d4d4e371055751cd21c776037671` `新增 GitHub Actions CI`
-  - `09a2153` `更新迁移交接文档至最新状态`
+  - `09a2153eb20d03d301ba8d1e353ac79bf6c64c04` `更新迁移交接文档至最新状态`
   - `a00348110375c0ddcd23b21d6e46a1b60792e999` `新增 Testcontainers 测试基础设施`
   - `726ea02` `更新迁移交接文档至最新状态`
   - `d282b79691087160d1c1d926f52e03b7c1219570` `新增迁移交接文档`
@@ -508,6 +511,10 @@ C:\Users\29307\Desktop\iot-project\
   4. `Upload surefire reports`：仅 `if: failure()`，`actions/upload-artifact@v4`，`name: surefire-${{ matrix.module }}`，`path: ${{ matrix.module }}/target/surefire-reports/`，`if-no-files-found: ignore`。
 - 设计理由：`ubuntu-latest` 预装 Docker，Testcontainers 可直接启动 MySQL / EMQX，无需 service 容器或本地 Compose；JDK 17 与两个 `pom.xml` 的 `java.version=17` 一致；矩阵并行且互不掩盖失败；失败时保留 Surefire 报告便于排查；未引入 Maven Wrapper（沿用 runner 预装 Maven）。
 - README 变更：标题下新增 CI 徽章（`badge.svg` 指向 `actions/workflows/ci.yml`）；“已知限制”改为“已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少……业务集成测试”；路线图拆为 `[x] GitHub Actions CI：push / PR 自动运行两模块测试` 与 `[ ] 完整业务集成测试`。
+- 首轮运行结果（推送后通过 `gh run watch 50011812148` 观察）：run `50011812148`，workflow `CI`，event `push`，分支 `main`，head 提交 `f54bacd`（更新迁移交接文档至最新状态），触发时间 `2026-12-17T08:36:45Z`，总耗时约 1m11s，结论 `success`。
+  - job `test (modbus-driver)`（ID `154163041747`）36s 成功；`Run tests` 日志 `Tests run: 13, Failures: 0, Errors: 0, Skipped: 0`、`BUILD SUCCESS`、`应用采集配置 version=test-empty devices=0 tasks=0 skipped=0`。
+  - job `test (iot-platform)`（ID `154163042397`）56s 成功；`Run tests` 日志 `Tests run: 35, Failures: 0, Errors: 0, Skipped: 0`、`BUILD SUCCESS`、`Container is started (JDBC URL: jdbc:mysql://localhost:32769/iot_platform)`。
+  - 两个 job 的 `Upload surefire reports` 步骤均因成功而跳过（设计为仅 `if: failure()` 执行）。
 
 ## 6. 构建/运行/测试命令及当前结果
 
@@ -700,11 +707,17 @@ git commit -m "更新迁移交接文档至最新状态"
 git push origin main
 # 结果：提交 09a2153，推送 726ea02..09a2153  main -> main
 
-# 本次：CI 阶段文档状态更新（仅修改 MIGRATION_HANDOFF_v1.md）
+# 本次 CI 阶段：文档状态更新（仅修改 MIGRATION_HANDOFF_v1.md）
 git add MIGRATION_HANDOFF_v1.md
 git commit -m "更新迁移交接文档至最新状态"
 git push origin main
-# 结果：09a2153..<本次文档提交>  main -> main（含 fe3f0f3 与本次文档提交）
+# 结果：提交 f54bacdfd7285706929ae641401fe21483cce1cd（短 SHA f54bacd），推送 09a2153..f54bacd  main -> main（含 fe3f0f3 与 f54bacd）
+
+# 本次 CI 阶段：第二次文档补充（记录 GitHub Actions 首跑通过结果，仅修改 MIGRATION_HANDOFF_v1.md）
+git add MIGRATION_HANDOFF_v1.md
+git commit -m "更新迁移交接文档至最新状态"
+git push origin main
+# 结果：f54bacd..<本次文档提交>  main -> main（仅第二次文档提交）
 ```
 
 ## 7. 当前状态：能运行什么、不能运行什么、已知报错
@@ -715,7 +728,7 @@ git push origin main
 - 端口：`3307` 监听（Docker MySQL 映射）；`8080`、`8081`、`1883` 未见 Windows 监听。历史上 2026-12-16 8080 曾由无关项目 `TomShopApplication` 占用并返回 401，该问题已通过驱动测试配置桩消除。
 - 临时平台（8081）/临时驱动/PID 文件：无运行中的本项目临时进程。
 - 最新测试：2026-12-17 16:33 两个模块按 CI 同命令 `mvn -B -ntp test` 均 `BUILD SUCCESS`（48/48）；工作区未生成 `iot-platform/data`、`iot-platform/target/test-dead-letter`；日志在 `/tmp/ci-platform.log`、`/tmp/ci-driver.log`（临时文件，不属于仓库）。
-- GitHub Actions：工作流已提交将在推送后生效；**首轮运行结果尚未观察**，推送后需在 GitHub 仓库 Actions 页面确认 `test (iot-platform)` 与 `test (modbus-driver)` 两个 job 是否通过（本次文档不能宣称 CI 已跑绿）。
+- GitHub Actions：推送 `f54bacd` 后已触发首轮运行并**通过**：run `50011812148`（workflow `CI`，event `push`，`main`，触发时间 `2026-12-17T08:36:45Z`，总耗时约 1m11s）；job `test (modbus-driver)` 36s 通过（13 个测试），job `test (iot-platform)` 56s 通过（35 个测试）；日志可见平台容器 `JDBC URL: jdbc:mysql://localhost:32769/iot_platform`、驱动 `应用采集配置 version=test-empty devices=0 tasks=0 skipped=0`；两个 job 的 `Run tests` 均成功，`Upload surefire reports` 按设计因成功而跳过。README CI 徽章已生效。
 - 当前没有正在运行的已知报错；Testcontainers 阶段踩坑见第 9 节。
 
 ### 7.2 当前数据库状态（最近一次核对为 2026-12-16 停写前只读查询；2026-12-17 CI 阶段未再查询）
@@ -775,7 +788,7 @@ git push origin main
 - Testcontainers 阶段出现过的失败（Testcontainers 1.19.8 与 Docker 29 不兼容、`withInitScript` 多脚本只执行最后一个）均已解决，详见 9.1；属于已解决的历史问题，不是当前缺陷。
 - 更早历史失败/报错详见第 9 节；其中 `curl` 发送中文 JSON 返回 400、`quantity` 列不存在、`ls data/dead-letter` 目录不存在均为已解决/预期情况，不是当前代码缺陷。
 - CI 阶段本地未发现新报错；`ci.yml` YAML 解析通过，两模块按 CI 同命令本地测试通过。
-- 环境提示：Docker Desktop 曾处于未运行状态，此时运行 `mvn test` 会因 Testcontainers 无法连接 Docker 而失败；CI 阶段验证时已恢复运行。GitHub Actions 首轮结果尚未观察。
+- 环境提示：Docker Desktop 曾处于未运行状态，此时运行 `mvn test` 会因 Testcontainers 无法连接 Docker 而失败；CI 阶段验证时已恢复运行。GitHub Actions 首轮（run `50011812148`）已通过。
 
 ## 8. 已确认事实与关键决策
 
@@ -791,11 +804,11 @@ git push origin main
 - 【代码事实】Testcontainers 阶段（`a003481`）只修改/新增测试相关文件、两个 `pom.xml` 与 `README.md`，共 9 个文件（5 修改 + 4 新增）；未修改生产代码、`sql/`、`docker-compose.yaml`、本地配置。
 - 【代码事实】CI 阶段（`fe3f0f3`）只新增 `.github/workflows/ci.yml` 并修改 `README.md`，共 2 个文件（50 insertions / 2 deletions）；未修改生产代码、`pom.xml`、`sql/`、`docker-compose.yaml`、本地配置。
 - 【代码事实】当前仓库状态（CI 提交 + 本地验证 + 本次文档更新后）：
-  - `fe3f0f399b94d4d4e371055751cd21c776037671`（`新增 GitHub Actions CI`）位于 `09a2153`（`更新迁移交接文档至最新状态`）之上，再往前为 `a003481`（`新增 Testcontainers 测试基础设施`）、`726ea02`、`d282b79`、`02fc348`；本文件随后以“更新迁移交接文档至最新状态”提交并与 `fe3f0f3` 一并推送，`HEAD` 完整 SHA 以 `git log -1` 为准；
+  - `f54bacdfd7285706929ae641401fe21483cce1cd`（`更新迁移交接文档至最新状态`，CI 阶段第一次文档更新）与 `fe3f0f399b94d4d4e371055751cd21c776037671`（`新增 GitHub Actions CI`）位于 `09a2153`（`更新迁移交接文档至最新状态`）之上，再往前为 `a003481`（`新增 Testcontainers 测试基础设施`）、`726ea02`、`d282b79`、`02fc348`；随后第二次文档补充提交记录 Actions 首跑结果，`HEAD` 完整 SHA 以 `git log -1` 为准；
   - 交接文档 `MIGRATION_HANDOFF_v1.md` 已纳入 Git 跟踪，工作区干净、无未跟踪文件；
   - 两个模块全量测试最新一轮（2026-12-17 16:33，CI 同命令 `mvn -B -ntp test`）通过 48/48（iot-platform 35、modbus-driver 13）；更早两轮 `mvn -B test` 同样 48/48；详见 6.2.1；
   - 当前 Docker Desktop 已运行（Server 29.8.0），项目容器 `my-mysql`、`my-emqx`、`my-modbus-sim` 运行中；`3307` 监听，`8080/8081/1883` 未见 Windows 监听；本地数据库保留原始 `sim-01/value` 配置、任务 1，临时 `verify-temp` 已删除，未留死信目录；
-  - GitHub Actions 首轮运行尚未观察，推送后需在 GitHub Actions 页面确认。
+  - GitHub Actions 首轮运行（run `50011812148`）已通过：`test (iot-platform)` 56s/35 测试、`test (modbus-driver)` 36s/13 测试，日志均 `BUILD SUCCESS`。
 
 ### 8.2 已做决策及理由（对话意图/预览确认）
 - **校验前置到入队前**：避免非法/未知数据占用 `ConcurrentLinkedQueue` 容量、污染 `device_data`，并保证质量拒绝不进死信；死信仅用于“数据已通过质量检查但持久化失败、可重放”的场景。
@@ -929,7 +942,7 @@ git push origin main
 5. **已完成：GitHub Actions CI**
    - 用户预览确认并授权“实验并验证后直接提交推送，同时更新交接文档”；
    - 提交 `fe3f0f399b94d4d4e371055751cd21c776037671`（`新增 GitHub Actions CI`），2 个文件（`.github/workflows/ci.yml` 新增 45 行、`README.md` 修改）；
-   - 本地已完成 YAML 解析 + 同命令测试验证；**GitHub Actions 首轮运行结果待推送后在 GitHub 页面确认**。
+   - 本地已完成 YAML 解析 + 同命令测试验证；推送后 GitHub Actions 首轮 run `50011812148` 已通过（两个矩阵 job 成功，35+13）。
 
 ### P1：下一阶段功能（等待用户选择，不得自行开工）
 - 推荐下一项：**接口安全模块**（Spring Security + JWT + RBAC + 过滤器 + 审计接口）；此前用户意向把审计放在该阶段。
@@ -938,7 +951,7 @@ git push origin main
 - 用户已明确完成 Testcontainers 与 CI，尚未确认接口安全；不得自行开工。
 
 ### P2：质量与工程化
-- 推送后确认 GitHub Actions 首轮运行结果；若 runner 环境有差异（镜像拉取/启动超时等），再按日志调整；
+- GitHub Actions 首轮已通过（run `50011812148`）；保持后续 push/PR 自动运行，如有失败按日志与 artifact 排查；
 - 在 Testcontainers 基础上补业务集成测试：入库回退/死信写入与恢复、`REGISTRY_UNAVAILABLE`、负缓存过期刷新、控制指令发布链路等（当前测试仅覆盖上下文启动、容器连接、种子数据与配置桩）；
 - 视需求补充 E2E 脚本化验证，避免手工 `/tmp` helper 与清理遗漏；
 - 保持 README 与控制/质量行为同步；
@@ -951,7 +964,7 @@ git push origin main
 2. **交接文档是否纳入仓库？** 已解决：用户明确要求提交并推送，文档已以 `d282b79`、`726ea02`、`09a2153` 入库，本次状态更新也随文档提交；后续是否继续在仓库中维护该文档由用户决定。
 3. **审计归属**：用户曾问“审计放在 Springsecurity+JWT+过滤器阶段再加可以吗”，目前看是按用户意向挂到安全阶段，但仍建议作为新会话确认项【对话意向，未最终书面冻结】。
 4. **30 秒配置刷新控制空窗**：用户提出“等封装 websoket 的时候来做”，是否作为下一阶段 WebSocket 范围的一部分，尚未最终确认。
-5. **全量 `mvn test` 与 CI**：Testcontainers 已接入，CI 工作流已提交（`fe3f0f3`），本地两轮 + CI 同命令一轮均 48/48；GitHub Actions 首轮运行结果待推送后观察。是否将全量测试/CI 作为提交前硬性要求尚未确认；Testcontainers 需要 Docker。
+5. **全量 `mvn test` 与 CI**：Testcontainers 已接入，CI 工作流已提交（`fe3f0f3`），本地三轮（两轮 `mvn -B test` + 一轮 `mvn -B -ntp test`）均 48/48；推送后 GitHub Actions 首轮 run `50011812148` 已通过（平台 job 56s/35 测试，驱动 job 36s/13 测试）。是否将全量测试/CI 作为提交前硬性要求尚未确认；Testcontainers 需要 Docker。
 6. **历史数据保留策略**：当前 DB 还保留旧的 `sim-01/humidity`、`sim-02/temperature` 及 `sim-01/value` 历史行（含临时驱动运行产生的正常模拟数据）；是否应清理成演示基线数据，需要用户决定。
 7. **本地运行状态**：CI 阶段核对时 Docker Desktop 已运行、项目三容器运行中、`3307` 监听，`8080/8081/1883` 未见 Windows 监听；新会话是否需要重新启动完整链路验证，需要确认。
 8. **无关 Docker 容器**：机器上同时有 `docker-nginx-1`、`docker-worker-1`、`docker-api-1` 等 dify 容器运行中，属于其他项目；不要触碰。
@@ -987,9 +1000,9 @@ git push origin main
 | `fe3f0f3` 仅新增 `.github/workflows/ci.yml`、修改 `README.md` | `git show --stat fe3f0f3`：2 files changed, 50 insertions(+), 2 deletions(-)，`create mode 100644 .github/workflows/ci.yml`；未涉及生产代码/pom/sql/compose | 一致 |
 | `ci.yml` 触发/权限/并发/matrix/steps 与预览一致 | 源码逐项核对：`push`/`pull_request`（`branches: [main]`）、`workflow_dispatch`、`permissions: contents: read`、`concurrency` 取消、`ubuntu-latest`、`timeout-minutes: 20`、`fail-fast: false`、`module: [iot-platform, modbus-driver]`、Temurin 17、Maven 缓存 `**/pom.xml`、`mvn -B -ntp test`、失败上传 Surefire artifact；SnakeYAML 解析 `YAML_OK`，4 个 steps | 一致 |
 | CI 同命令本地验证 | 2026-12-17 16:33 `mvn -B -ntp test`：iot-platform 35/35、modbus-driver 13/13，`BUILD SUCCESS`；日志 `/tmp/ci-platform.log`、`/tmp/ci-driver.log`；平台随机端口 MySQL `14193`、EMQX `14304`；驱动 `version=test-empty devices=0 tasks=0 skipped=0`；Ryuk 清理后仅剩项目容器与无关容器 | 已实际执行验证 |
-| GitHub Actions 首轮运行 | 尚未推送/观察，文档中仅表述“待推送后在 Actions 页面确认”，未宣称已通过 | 未验证（如实标注） |
+| GitHub Actions 首轮运行 | 推送后通过 `gh run watch 50011812148` 观察：结论 `success`；`test (modbus-driver)` 36s、日志 `Tests run: 13`、`应用采集配置 version=test-empty`；`test (iot-platform)` 56s、日志 `Tests run: 35`、随机 JDBC 端口 `32769`；两 job 均 `BUILD SUCCESS` | 已验证通过 |
 
-核对结论：**入库质量阶段实现与摘要高度一致；唯一明确事实性差异是测试数量（早期摘要 32 → targeted 实际 33，全量 46）；`pointKey` trim 的实现位置比摘要描述更具体（在 `DeviceDataConvert`）；E2E 原始日志已删除，只能依据停写前对话记录和最终环境状态复核。Testcontainers 阶段（`a003481`）的文件、版本覆盖、容器定义、配置桩与测试结果已按仓库源码、Surefire 报告与运行日志逐项核对一致。CI 阶段（`fe3f0f3`）的 workflow 内容、README 修改、YAML 解析与本地同命令 48/48 已验证一致；GitHub Actions 首轮运行尚未观察，需推送后确认。本地提交与远端同步状态以 `git log` 与 `git status` 为准。**
+核对结论：**入库质量阶段实现与摘要高度一致；唯一明确事实性差异是测试数量（早期摘要 32 → targeted 实际 33，全量 46）；`pointKey` trim 的实现位置比摘要描述更具体（在 `DeviceDataConvert`）；E2E 原始日志已删除，只能依据停写前对话记录和最终环境状态复核。Testcontainers 阶段（`a003481`）的文件、版本覆盖、容器定义、配置桩与测试结果已按仓库源码、Surefire 报告与运行日志逐项核对一致。CI 阶段（`fe3f0f3`）的 workflow 内容、README 修改、YAML 解析与本地同命令 48/48 已验证一致；推送后 GitHub Actions 首轮 run `50011812148` 已实际观察通过（35+13）。本地提交与远端同步状态以 `git log` 与 `git status` 为准。**
 
 ### 12.2 不确定或丢失信息
 - **上下文压缩次数**：我可见的是至少 1 次自动摘要注入；系统未暴露累计压缩次数及损失率/召回率，无法量化【不确定】。
@@ -1000,7 +1013,7 @@ git push origin main
 - **MySQL 卷名**：README 写明命名卷 `iot-project_mysql-data`，本次未执行 `docker volume ls` 复核【不确定】。
 - **驱动关闭历史实现细节**：用户曾要求 `collectThread.join(6000)`；当前代码实际为 `CollectorTaskScheduler` 使用 `ScheduledThreadPoolExecutor.awaitTermination(shutdownJoinTimeoutMs=6000)`，以及 `DeviceConnectionManager` 的 3 秒 `tryLock` 关闭逻辑；早期具体改动过程在摘要中未完整保留【不确定历史细节】。
 - **全量测试状态（最新）**：2026-12-17 16:33 CI 阶段按 `mvn -B -ntp test` 验证 48/48（iot-platform 35、modbus-driver 13），Surefire 报告时间 2026-12-17 16:33:14~16:33:52；日志 `/tmp/ci-platform.log`、`/tmp/ci-driver.log`。此前 12:28 两轮 `mvn -B test` 同为 48/48，日志 `/tmp/tc-*.log`；更早 2026-12-16 的 46/46 日志已被后续运行取代【可能已被清理】。
-- **GitHub Actions 首轮运行状态**：工作流 `fe3f0f3` 已在本地提交，推送后才会在 GitHub 触发；截至本文件更新时尚未观察 Actions 页面结果【未验证】。runner 上 Maven 版本由 `ubuntu-latest` 预装决定，未固定版本【不确定具体版本】；EMQX/MySQL 镜像在 runner 上首次拉取耗时未测【不确定】。
+- **GitHub Actions 首轮运行状态（已验证）**：run `50011812148` 已 `completed/success`，driver job 36s、platform job 56s。runner 上 Maven 版本由 `ubuntu-latest` 预装决定，未固定版本【不确定具体版本】；runner 上容器镜像首次拉取耗时已包含在 job 耗时内（未单独计时）。
 - **Docker / 端口当前状态**：2026-12-17 CI 阶段核对 Docker Desktop 运行中（Server 29.8.0），项目容器 `my-mysql`、`my-emqx`、`my-modbus-sim` 运行中，另有无关 dify 容器；`3307` 监听，`8080/8081/1883` 未见 Windows 监听。此前一次核对曾发现 Docker Desktop 未运行。状态可能随本项目外进程变化，新会话需重新核对【核对时间 2026-12-17 16:33 前后】。
 - **旧功能未在本轮重新验证**：控制接口、配置快照、驱动热更新等已在之前阶段验证/提交，本次只读检查源码与 README，未重新跑其完整 E2E【对话证据 + 代码事实，非本轮实测】。
 
@@ -1010,10 +1023,10 @@ git push origin main
    ```bash
    cd "/c/Users/29307/Desktop/iot-project"
    git status --short --branch
-   git log -6 --oneline
+   git log -8 --oneline
    ```
-   预期 `HEAD` 为本次交接文档状态更新提交，其下为 `fe3f0f3`（GitHub Actions CI）、`09a2153`（文档）、`a003481`（Testcontainers）、`726ea02`、`d282b79`、`02fc348`；`main...origin/main` 同步、工作区干净且无未跟踪文件。
-2. 当前 CI（`fe3f0f3`）与交接文档更新均已提交推送，不需要重复提交。**推送后先在 GitHub 仓库 Actions 页面确认首轮 CI 结果**（`test (iot-platform)`、`test (modbus-driver)` 是否通过）；若失败，按日志/artifact 排查后再决定修复。
+   预期 `HEAD` 为本次交接文档补充提交，其下为 `f54bacd`（文档）、`fe3f0f3`（GitHub Actions CI）、`09a2153`（文档）、`a003481`（Testcontainers）、`726ea02`、`d282b79`、`02fc348`；`main...origin/main` 同步、工作区干净且无未跟踪文件。
+2. 当前 CI（`fe3f0f3`）与交接文档更新均已提交推送，不需要重复提交。GitHub Actions 首轮已通过（run `50011812148`：`test (iot-platform)` 56s、`test (modbus-driver)` 36s）；后续 push/PR 会继续自动运行，如失败按 Actions 日志与 Surefire artifact 排查。
 3. 下一阶段按讨论建议为接口安全模块（Spring Security + JWT + RBAC + 过滤器 + 审计接口），但必须等用户明确确认并预览方案后再动手；交接文档维护节奏待用户决定。
 4. 测试现状与重跑方式：
    - Testcontainers 自包含测试需要 **Docker Desktop 运行**（CI 阶段验证时已启动）：
@@ -1031,12 +1044,12 @@ git push origin main
 
 ## 精简版交接包（≤800字）
 
-项目 `C:\Users\29307\Desktop\iot-project`。仓库 `https://github.com/changmenhaihu/IOT_lhy`，`main`。最近提交：`02fc348` 入库质量检查、`d282b79`/`726ea02`/`09a2153` 交接文档、`a003481` Testcontainers 测试基础设施、`fe3f0f3` 新增 GitHub Actions CI，本次为 CI 阶段交接文档状态更新提交（只改 `MIGRATION_HANDOFF_v1.md`，SHA 见 `git log -1`）；均已推送并同步 `origin/main`，工作区干净。
+项目 `C:\Users\29307\Desktop\iot-project`。仓库 `https://github.com/changmenhaihu/IOT_lhy`，`main`。最近提交：`02fc348` 入库质量检查、`d282b79`/`726ea02`/`09a2153` 交接文档、`a003481` Testcontainers 测试基础设施、`fe3f0f3` 新增 GitHub Actions CI、`f54bacd` 交接文档，本次为 CI 阶段第二次文档补充提交（只改 `MIGRATION_HANDOFF_v1.md`，SHA 见 `git log -1`）；均已推送并同步 `origin/main`，工作区干净。
 
 CI 阶段（`fe3f0f3`）：新增 `.github/workflows/ci.yml`，push/PR 到 `main` 与手动触发；`ubuntu-latest` + 矩阵 `[iot-platform, modbus-driver]`（`fail-fast: false`）；Temurin 17、Maven 缓存 `**/pom.xml`、`mvn -B -ntp test`；失败上传 surefire artifact；`contents: read`、并发取消、`timeout-minutes: 20`；README 加 CI 徽章并更新限制/路线图；未改生产代码/pom/sql/compose。
 
 约束：改代码/改文档/提交前先预览并获确认（本次用户已授权“实验并验证后直接提交推送，同时更新交接文档”）；不提交 `.env`、本地 `application.yaml`/`application.yml`、`data/dead-letter/`、`iot-code.jpg`；不覆盖本地配置；不删 MySQL 卷、不 `docker compose down -v`；不动无关 dify 容器；Windows 停 Java 用真实 PID `taskkill //F //PID`；Git Bash 不用中文 `curl -d` JSON。
 
-状态：2026-12-17 16:33 按 CI 同命令 `mvn -B -ntp test` 本地验证 48/48（平台 35、驱动 13，自包含、不依赖本地库/8080）；之前两轮 `mvn -B test` 也是 48/48；`ci.yml` 用 SnakeYAML 解析通过；GitHub Actions 首轮结果待推送后观察，不能说已跑绿。Docker Desktop 运行中，项目三容器在跑，`3307` 监听，8080/8081 空闲；本地 DB 保留 sim-01/value 与任务 1；业务集成测试尚未编写；交接文档维护节奏待用户决定。
+状态：2026-12-17 16:33 按 CI 同命令 `mvn -B -ntp test` 本地验证 48/48（平台 35、驱动 13，自包含、不依赖本地库/8080）；之前两轮 `mvn -B test` 也是 48/48；`ci.yml` 用 SnakeYAML 解析通过；推送后 GitHub Actions 首轮 run `50011812148` 已通过（`test (iot-platform)` 56s/35 测试、`test (modbus-driver)` 36s/13 测试，均 `BUILD SUCCESS`）。Docker Desktop 运行中，项目三容器在跑，`3307` 监听，8080/8081 空闲；本地 DB 保留 sim-01/value 与任务 1；业务集成测试尚未编写；交接文档维护节奏待用户决定。
 
-下一步：只读 `git status/log`，确认 Actions 首轮结果；等用户确认下一阶段（建议接口安全：Spring Security + JWT + RBAC + 过滤器 + 审计），先预览再实现。
+下一步：只读 `git status/log`；等用户确认下一阶段（建议接口安全：Spring Security + JWT + RBAC + 过滤器 + 审计），先预览再实现。
