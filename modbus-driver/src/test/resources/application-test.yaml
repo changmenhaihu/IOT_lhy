@@ -1,0 +1,19 @@
+# 测试专用配置：覆盖本地 application.yaml，容器地址与配置桩地址由 AbstractIntegrationTest 动态注入
+spring:
+  application:
+    name: modbus-driver
+
+iot:
+  collector:
+    config-url: http://127.0.0.1:18080/api/collector/config
+    refresh-interval-ms: 300000
+    request-timeout-ms: 3000
+    device-lock-wait-ms: 1000
+    scheduler-pool-size: 4
+    shutdown-join-timeout-ms: 6000
+    reconnect-base-backoff-ms: 1000
+    reconnect-max-backoff-ms: 30000
+  mqtt:
+    broker-url: tcp://127.0.0.1:1883
+    client-id: modbus-driver-test
+    qos: 1

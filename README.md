@@ -206,6 +206,22 @@ curl -X POST "http://localhost:8080/api/devices/sim-01/points/value/control" \
 
 等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文，报文中包含 `deviceId`、`pointKey` 与 `value`。
 
+### 6. 运行测试
+
+```bash
+cd iot-platform
+mvn test
+
+cd modbus-driver
+mvn test
+```
+
+- 纯单元测试（JUnit/Mockito）不依赖外部环境；
+- Spring 上下文测试使用 Testcontainers（`mysql:8.0`、`emqx/emqx:6.3.3`）自动拉起临时容器并在随机端口运行，`iot-platform` 使用仓库根目录 `sql/` 脚本初始化测试库；只需本机 Docker 可用，无需先启动 Compose 基础设施；
+- 测试使用 `test` profile（`src/test/resources/application-test.yaml`），数据源与 MQTT 地址由容器动态注入，不依赖本地 `application.yaml`；驱动测试通过测试内本地 HTTP 桩服务返回空采集配置，不会访问本机 `8080`；
+- 测试容器与 Compose 的 `3307/1883` 端口、`iot-project_mysql-data` 数据卷相互独立，测试结束后由 Testcontainers Ryuk 自动清理；
+- 只跑不依赖 Docker 的单元测试时可显式指定类，例如 `mvn -q -Dtest=IngestMessageValidatorTest test`。
+
 ## API 说明
 
 管理接口成功时直接返回实体 JSON（不额外包裹 `code/message/data`）；失败时由全局异常处理统一返回 `ApiError`。
@@ -342,7 +358,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
-- 已有控制校验与入库质量单元测试，仍缺少完整业务集成测试与自动化 CI。
+- 已有控制校验与入库质量单元测试，Spring 上下文测试已通过 Testcontainers 自包含运行；仍缺少覆盖入库回退/死信、控制指令链路等场景的业务集成测试与自动化 CI。
 
 后续规划：
 
@@ -359,7 +375,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口
 - [ ] OpenAPI 接口文档、JWT 鉴权
-- [ ] 单元测试与 Testcontainers 集成测试、GitHub Actions CI
+- [x] Testcontainers 测试基础设施：MySQL / EMQX 容器化、测试配置隔离
+- [ ] 完整业务集成测试与 GitHub Actions CI
 
 ## 说明
 

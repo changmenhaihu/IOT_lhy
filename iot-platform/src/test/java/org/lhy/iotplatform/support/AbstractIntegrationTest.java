@@ -1,0 +1,49 @@
+package org.lhy.iotplatform.support;
+
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
+
+import java.time.Duration;
+
+@SpringBootTest
+@ActiveProfiles("test")
+public abstract class AbstractIntegrationTest {
+
+    protected static final MySQLContainer<?> MYSQL = new MySQLContainer<>(DockerImageName.parse("mysql:8.0"))
+            .withDatabaseName("iot_platform")
+            .withUsername("test")
+            .withPassword("test")
+            .withEnv("TZ", "Asia/Shanghai")
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("db/schema.sql"),
+                    "/docker-entrypoint-initdb.d/01_schema.sql")
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("db/02_device_task.sql"),
+                    "/docker-entrypoint-initdb.d/02_device_task.sql");
+
+    protected static final GenericContainer<?> EMQX = new GenericContainer<>(DockerImageName.parse("emqx/emqx:6.3.3"))
+            .withExposedPorts(1883)
+            .waitingFor(Wait.forListeningPorts(1883))
+            .withStartupTimeout(Duration.ofSeconds(90));
+
+    static {
+        MYSQL.start();
+        EMQX.start();
+    }
+
+    @DynamicPropertySource
+    static void registerContainerProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:mysql://" + MYSQL.getHost() + ":" + MYSQL.getMappedPort(3306)
+                + "/iot_platform?useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true");
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("iot.mqtt.broker-url", () -> "tcp://" + EMQX.getHost() + ":" + EMQX.getMappedPort(1883));
+    }
+}
