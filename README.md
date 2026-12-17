@@ -37,8 +37,8 @@ flowchart LR
 
 | 层次 | 技术 |
 | --- | --- |
-| 边缘驱动 | Java 17、Spring Boot 3.3.5、jlibmodbus 1.2.9.7、Eclipse Paho MQTT 1.2.5 |
-| 平台后端 | Java 17、Spring Boot 3.3.5、Spring Web、MyBatis-Plus 3.5.9 |
+| 边缘驱动 | Java 21、Spring Boot 3.3.5、jlibmodbus 1.2.9.7、Eclipse Paho MQTT 1.2.5 |
+| 平台后端 | Java 21、Spring Boot 3.3.5、Spring Web、MyBatis-Plus 3.5.9 |
 | 消息中间件 | EMQX（MQTT Broker，QoS 1） |
 | 存储 | MySQL 8.0 |
 | 基础设施 | Docker Compose、Modbus 从站模拟器（oitc/modbus-server） |
@@ -109,7 +109,7 @@ iot-project/
 
 ### 环境要求
 
-- JDK 17+
+- JDK 21+
 - Maven 3.9+
 - Docker 与 Docker Compose
 
