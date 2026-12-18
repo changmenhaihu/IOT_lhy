@@ -210,7 +210,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
     }
 
     private Timestamp toTimestamp(LocalDateTime value) {
-        return value == null ? null : Timestamp.valueOf(value);
+        return value == null ? null : Timestamp.from(value.atZone(ZONE).toInstant());
     }
 
     public static long currentEpochMillis() {
