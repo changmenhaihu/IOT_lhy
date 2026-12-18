@@ -5,8 +5,11 @@ spring:
 
 iot:
   collector:
+    # 采集器标识：同一采集器只能有一个运行实例；多实例部署时每个实例的 id 与 mqtt.client-id 都必须各自唯一
+    id: collector-01
     config-url: http://localhost:8080/api/collector/config
     refresh-interval-ms: 30000
+    heartbeat-interval-ms: 10000
     request-timeout-ms: 3000
     device-lock-wait-ms: 1000
     scheduler-pool-size: 4

@@ -7,6 +7,7 @@ import org.lhy.modbusdriver.collector.CollectorConfigLoader;
 import org.lhy.modbusdriver.collector.CollectorTaskScheduler;
 import org.lhy.modbusdriver.collector.CommandHandler;
 import org.lhy.modbusdriver.collector.DeviceConnectionManager;
+import org.lhy.modbusdriver.collector.HeartbeatPublisher;
 import org.lhy.modbusdriver.collector.MqttGateway;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,7 @@ public class CollectorRuntime implements CommandLineRunner {
     private final CommandHandler commandHandler;
     private final CollectorConfigLoader configLoader;
     private final CollectorTaskScheduler taskScheduler;
+    private final HeartbeatPublisher heartbeatPublisher;
     private final DeviceConnectionManager connectionManager;
 
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
@@ -31,7 +33,7 @@ public class CollectorRuntime implements CommandLineRunner {
         mqttGateway.setCommandHandler(commandHandler);
         mqttGateway.connect();
         configLoader.loadNow();
-        log.info("采集驱动启动完成");
+        log.info("采集驱动启动完成 collectorId={}", mqttGateway.getCollectorId());
     }
 
     @PreDestroy
@@ -42,6 +44,7 @@ public class CollectorRuntime implements CommandLineRunner {
         log.info("开始关闭采集驱动...");
         configLoader.stop();
         taskScheduler.shutdown();
+        heartbeatPublisher.stop();
         mqttGateway.close();
         connectionManager.closeAll();
         log.info("采集驱动关闭完成");

@@ -18,6 +18,7 @@ public class CollectorTaskExecutor {
 
     private final DeviceConnectionManager connectionManager;
     private final MqttGateway mqttGateway;
+    private final DeviceHealthTracker healthTracker;
 
     public void execute(TaskRuntime runtime) {
         if (!runtime.isActive()) {
@@ -32,24 +33,30 @@ public class CollectorTaskExecutor {
             if (!runtime.isActive()) {
                 return;
             }
+            String deviceId = runtime.device().deviceId();
             AccessResult<List<PointValue>> result;
             try {
                 result = connectionManager.execute(runtime.device(), master -> readAndDecode(runtime, master));
             } catch (Exception e) {
+                healthTracker.recordFailure(deviceId);
                 log.warn("任务 {} 采集失败 device={}: {}",
-                        runtime.taskName(), runtime.device().deviceId(), e.toString());
+                        runtime.taskName(), deviceId, e.toString());
                 return;
             }
             if (!result.executed()) {
+                if (result.deviceUnreachable()) {
+                    healthTracker.recordFailure(deviceId);
+                }
                 return;
             }
+            healthTracker.recordSuccess(deviceId, System.currentTimeMillis());
 
             List<PointValue> values = result.value();
             if (values == null || values.isEmpty() || !runtime.isActive()) {
                 return;
             }
             for (PointValue value : values) {
-                mqttGateway.publishData(runtime.device().deviceId(), value.pointKey(), value.value());
+                mqttGateway.publishData(deviceId, value.pointKey(), value.value());
             }
             log.debug("任务 {} generation={} 本轮采集 {} 个点位",
                     runtime.taskName(), runtime.generation(), values.size());

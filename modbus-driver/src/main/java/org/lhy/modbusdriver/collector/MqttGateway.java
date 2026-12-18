@@ -1,6 +1,8 @@
 package org.lhy.modbusdriver.collector;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -8,15 +10,22 @@ import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.eclipse.paho.client.mqttv3.MqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.modbusdriver.config.CollectorProperties;
 import org.lhy.modbusdriver.config.MqttProperties;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Component
@@ -25,8 +34,11 @@ public class MqttGateway {
 
     private static final String COMMAND_TOPIC = "device/+/cmd";
     private static final long PUBLISH_WARN_INTERVAL_MS = 10000;
+    private static final long STATUS_PUBLISH_TIMEOUT_MS = 3000;
+    private static final Pattern COLLECTOR_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
 
     private final MqttProperties mqttProperties;
+    private final CollectorProperties collectorProperties;
     private final ObjectMapper objectMapper;
 
     @Setter
@@ -34,29 +46,72 @@ public class MqttGateway {
     private volatile MqttClient client;
     private volatile boolean closed;
     private volatile long lastPublishWarnAt;
+    private volatile String collectorId;
+    private volatile String collectorStatusTopic;
+    private volatile long statusEpochMs;
+    private volatile ExecutorService statusExecutor;
+
+    @PostConstruct
+    public void init() {
+        ensureInitialized();
+    }
+
+    private synchronized void ensureInitialized() {
+        if (collectorId != null) {
+            return;
+        }
+        String raw = collectorProperties.getId();
+        String id = raw == null ? "" : raw.trim();
+        if (!COLLECTOR_ID_PATTERN.matcher(id).matches()) {
+            throw new IllegalStateException(
+                    "iot.collector.id 必须非空且匹配 ^[A-Za-z0-9_-]+$，当前值: " + raw);
+        }
+        collectorId = id;
+        collectorStatusTopic = "collector/" + id + "/status";
+        statusEpochMs = System.currentTimeMillis();
+    }
+
+    public String getCollectorId() {
+        ensureInitialized();
+        return collectorId;
+    }
+
+    public String getCollectorStatusTopic() {
+        ensureInitialized();
+        return collectorStatusTopic;
+    }
+
+    public long getStatusEpochMs() {
+        ensureInitialized();
+        return statusEpochMs;
+    }
 
     public void connect() throws MqttException {
+        ensureInitialized();
         closed = false;
-        client = new MqttClient(
+        MqttClient newClient = new MqttClient(
                 mqttProperties.getBrokerUrl(),
                 mqttProperties.getClientId(),
                 new MemoryPersistence()
         );
+        client = newClient;
+        statusExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "collector-status-publisher");
+            thread.setDaemon(true);
+            return thread;
+        });
 
-        MqttConnectOptions options = new MqttConnectOptions();
-        options.setAutomaticReconnect(true);
-        options.setConnectionTimeout(5);
-        options.setKeepAliveInterval(30);
-
-        client.setCallback(new MqttCallbackExtended() {
+        MqttConnectOptions options = buildConnectOptions();
+        newClient.setCallback(new MqttCallbackExtended() {
             @Override
             public void connectComplete(boolean reconnect, String serverURI) {
                 if (closed) {
                     return;
                 }
                 if (reconnect) {
-                    log.info("MQTT 重连成功 broker={}", serverURI);
+                    log.info("MQTT 重连成功 broker={} collectorId={}", serverURI, collectorId);
                     subscribeCommands();
+                    submitStatusPublish("ONLINE", "CONNECTED", statusEpochMs);
                 }
             }
 
@@ -77,14 +132,31 @@ public class MqttGateway {
             }
         });
 
-        client.connect(options);
-        log.info("MQTT 已连接 broker={}", mqttProperties.getBrokerUrl());
-        subscribeCommands();
+        try {
+            newClient.connect(options);
+            log.info("MQTT 已连接 broker={} collectorId={}", mqttProperties.getBrokerUrl(), collectorId);
+            subscribeCommands();
+            publishCollectorStatusSafely(newClient, "ONLINE", "CONNECTED", statusEpochMs);
+        } catch (MqttException e) {
+            shutdownStatusExecutor();
+            throw e;
+        }
+    }
+
+    MqttConnectOptions buildConnectOptions() {
+        ensureInitialized();
+        MqttConnectOptions options = new MqttConnectOptions();
+        options.setAutomaticReconnect(true);
+        options.setConnectionTimeout(5);
+        options.setKeepAliveInterval(30);
+        byte[] willPayload = buildStatusPayload("OFFLINE", "LWT", statusEpochMs);
+        options.setWill(collectorStatusTopic, willPayload, mqttProperties.getQos(), true);
+        return options;
     }
 
     public void publishData(String deviceId, String pointKey, double value) {
         MqttClient current = client;
-        if (current == null || !current.isConnected()) {
+        if (closed || current == null || !current.isConnected()) {
             long now = System.currentTimeMillis();
             if (now - lastPublishWarnAt >= PUBLISH_WARN_INTERVAL_MS) {
                 lastPublishWarnAt = now;
@@ -107,8 +179,37 @@ public class MqttGateway {
         }
     }
 
+    public void publishHeartbeat(String deviceId, boolean modbusReachable, Long lastCollectSuccessAt) {
+        ensureInitialized();
+        MqttClient current = client;
+        if (closed || current == null || !current.isConnected()) {
+            long now = System.currentTimeMillis();
+            if (now - lastPublishWarnAt >= PUBLISH_WARN_INTERVAL_MS) {
+                lastPublishWarnAt = now;
+                log.warn("MQTT 未连接，暂不发布心跳 device={}", deviceId);
+            }
+            return;
+        }
+
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("deviceId", deviceId);
+            payload.put("collectorId", collectorId);
+            payload.put("timestamp", System.currentTimeMillis());
+            payload.put("modbusReachable", modbusReachable);
+            payload.put("lastCollectSuccessAt", lastCollectSuccessAt);
+            byte[] bytes = objectMapper.writeValueAsBytes(payload);
+            String topic = "device/" + deviceId + "/heartbeat";
+            current.publish(topic, bytes, mqttProperties.getQos(), false);
+            log.debug("已发布心跳 topic={} payload={}", topic, new String(bytes, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            log.warn("MQTT 心跳发布失败 device={}: {}", deviceId, e.toString());
+        }
+    }
+
     public void close() {
         closed = true;
+        shutdownStatusExecutor();
         MqttClient current = client;
         client = null;
         if (current == null) {
@@ -116,6 +217,7 @@ public class MqttGateway {
         }
         try {
             if (current.isConnected()) {
+                publishCollectorStatusSafely(current, "OFFLINE", "SHUTDOWN", System.currentTimeMillis());
                 current.disconnect();
             }
         } catch (MqttException e) {
@@ -126,6 +228,70 @@ public class MqttGateway {
             log.info("MQTT 连接已关闭");
         } catch (MqttException e) {
             log.warn("关闭 MQTT 连接失败", e);
+        }
+    }
+
+    private void submitStatusPublish(String status, String reason, long timestamp) {
+        MqttClient current = client;
+        ExecutorService executor = statusExecutor;
+        if (closed || current == null || executor == null) {
+            return;
+        }
+        try {
+            executor.submit(() -> {
+                if (closed) {
+                    return;
+                }
+                publishCollectorStatusSafely(current, status, reason, timestamp);
+            });
+        } catch (RejectedExecutionException e) {
+            log.debug("采集器状态发布线程池已关闭，忽略状态 status={}", status);
+        }
+    }
+
+    private void publishCollectorStatusSafely(MqttClient current, String status, String reason, long timestamp) {
+        try {
+            byte[] bytes = buildStatusPayload(status, reason, timestamp);
+            MqttMessage message = new MqttMessage(bytes);
+            message.setQos(mqttProperties.getQos());
+            message.setRetained(true);
+            MqttDeliveryToken token = current.getTopic(collectorStatusTopic).publish(message);
+            token.waitForCompletion(STATUS_PUBLISH_TIMEOUT_MS);
+            log.info("采集器状态已发布 collectorId={} status={} reason={} timestamp={}",
+                    collectorId, status, reason, timestamp);
+        } catch (Exception e) {
+            log.warn("采集器状态发布失败 collectorId={} status={} reason={}: {}",
+                    collectorId, status, reason, e.toString());
+        }
+    }
+
+    private byte[] buildStatusPayload(String status, String reason, long timestamp) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("collectorId", collectorId);
+        payload.put("status", status);
+        payload.put("reason", reason);
+        payload.put("timestamp", timestamp);
+        try {
+            return objectMapper.writeValueAsBytes(payload);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("序列化采集器状态失败", e);
+        }
+    }
+
+    private void shutdownStatusExecutor() {
+        ExecutorService executor = statusExecutor;
+        statusExecutor = null;
+        if (executor == null) {
+            return;
+        }
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 

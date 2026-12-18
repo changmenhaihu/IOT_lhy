@@ -47,7 +47,7 @@ public class DeviceConnectionManager {
         try {
             session.reconfigure(device);
             if (!ensureConnected(session, device)) {
-                return AccessResult.skipped();
+                return AccessResult.unreachable();
             }
             try {
                 T value = action.run(session.master);
@@ -154,14 +154,18 @@ public class DeviceConnectionManager {
         T run(ModbusMaster master) throws Exception;
     }
 
-    public record AccessResult<T>(boolean executed, T value) {
+    public record AccessResult<T>(boolean executed, boolean deviceUnreachable, T value) {
 
         public static <T> AccessResult<T> skipped() {
-            return new AccessResult<>(false, null);
+            return new AccessResult<>(false, false, null);
+        }
+
+        public static <T> AccessResult<T> unreachable() {
+            return new AccessResult<>(false, true, null);
         }
 
         public static <T> AccessResult<T> ok(T value) {
-            return new AccessResult<>(true, value);
+            return new AccessResult<>(true, false, value);
         }
     }
 

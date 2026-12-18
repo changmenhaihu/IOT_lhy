@@ -17,4 +17,25 @@ class DataSubscriberTest {
         assertNull(DataSubscriber.extractDeviceId("other/sim-01/data"));
         assertNull(DataSubscriber.extractDeviceId(null));
     }
+
+    @Test
+    void extractsHeartbeatDeviceId() {
+        assertEquals("sim-01", DataSubscriber.extractHeartbeatDeviceId("device/sim-01/heartbeat"));
+        assertEquals("dev-1", DataSubscriber.extractHeartbeatDeviceId("device/dev-1/heartbeat"));
+        assertNull(DataSubscriber.extractHeartbeatDeviceId("device//heartbeat"));
+        assertNull(DataSubscriber.extractHeartbeatDeviceId("device/sim-01/extra/heartbeat"));
+        assertNull(DataSubscriber.extractHeartbeatDeviceId("device/sim-01/data"));
+        assertNull(DataSubscriber.extractHeartbeatDeviceId("collector/sim-01/heartbeat"));
+        assertNull(DataSubscriber.extractHeartbeatDeviceId(null));
+    }
+
+    @Test
+    void extractsCollectorIdFromStatusTopic() {
+        assertEquals("collector-01", DataSubscriber.extractCollectorId("collector/collector-01/status"));
+        assertNull(DataSubscriber.extractCollectorId("collector//status"));
+        assertNull(DataSubscriber.extractCollectorId("collector/a/b/status"));
+        assertNull(DataSubscriber.extractCollectorId("collector/collector-01/online"));
+        assertNull(DataSubscriber.extractCollectorId("device/collector-01/status"));
+        assertNull(DataSubscriber.extractCollectorId(null));
+    }
 }

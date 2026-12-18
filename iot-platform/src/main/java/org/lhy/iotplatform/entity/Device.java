@@ -20,6 +20,13 @@ public class Device {
     private Integer port;
     private Integer slaveId;
     private Boolean enabled;
+    private Boolean online;
+    private Boolean reachable;
+    private LocalDateTime lastHeartbeatAt;
+    private LocalDateTime lastCollectSuccessAt;
+    private LocalDateTime offlineAt;
+    private String offlineReason;
+    private String collectorId;
     private String description;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

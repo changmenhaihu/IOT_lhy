@@ -18,11 +18,12 @@ flowchart LR
 
     SIM <-- "Modbus TCP<br/>保持寄存器读写" --> DRV
     DRV -. "每 30s 拉取 /api/collector/config" .-> PLAT
-    DRV -- "发布 device/{deviceId}/data" --> MQ
-    MQ -- "订阅 device/+/data" --> PLAT
+    DRV -- "发布 device/{deviceId}/data 与 heartbeat" --> MQ
+    DRV -- "发布 retained collector/{collectorId}/status（含遗嘱）" --> MQ
+    MQ -- "订阅 device/+/data、device/+/heartbeat、collector/+/status" --> PLAT
     PLAT -- "发布 device/{deviceId}/cmd" --> MQ
     MQ -- "订阅 device/+/cmd" --> DRV
-    PLAT -- "批量写入 / 配置快照 / RBAC / 审计日志" --> DB
+    PLAT -- "批量写入 / 配置快照 / 设备状态 / RBAC / 审计日志" --> DB
     PLAT -- "Token 会话 / 权限缓存" --> REDIS
     CLIENT -- "登录获取 Token<br/>设备 / 点位 / 任务管理<br/>历史数据 / 控制指令" --> PLAT
 ```
@@ -31,10 +32,11 @@ flowchart LR
 
 1. **配置管理**：通过管理 API 维护设备、点位与采集任务，平台提供配置快照 `/api/collector/config`；
 2. **采集**：`modbus-driver` 每 30 秒拉取一次快照，为每个采集任务独立调度，通过 Modbus TCP 读取任务范围，再按点位定义完成数据类型、字节序与缩放换算，发布到 `device/{deviceId}/data`（报文含 `deviceId`、`pointKey`、`value`）；
-3. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，校验报文与主题设备号一致、设备与点位存在且启用后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
-4. **查询**：客户端通过 REST API 按设备、点位与时间范围查询历史数据；
-5. **控制**：客户端调用点位控制接口，平台校验设备、点位启用且 `writable=true` 后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"value","value":888}`；驱动按 `deviceId + pointKey` 定位点位，完成数据类型、字节序与缩放反向换算后写入点位地址（16 位写单寄存器，32 位写连续寄存器）。
-6. **安全与审计**：除登录接口与驱动拉取的配置快照外，请求需先在 `Authorization: Bearer <token>` 中携带登录 Token；平台基于 Redis 校验会话、按 `@RequirePerm` 注解校验权限，并对关键写操作异步记录操作审计日志（操作人、模块、动作、参数、结果、耗时与失败原因）。
+3. **在线状态**：`modbus-driver` 每 10 秒向 `device/{deviceId}/heartbeat` 发布心跳（含 `collectorId`、`modbusReachable`、`lastCollectSuccessAt`），并在 `collector/{collectorId}/status` 发布 retained 的采集器状态（连接与重连为 `ONLINE/CONNECTED`，MQTT 遗嘱为 `OFFLINE/LWT`，优雅停机为 `OFFLINE/SHUTDOWN`）；`iot-platform` 订阅 `device/+/heartbeat` 与 `collector/+/status`，心跳入有界队列按设备合并最新后由单线程批量条件更新 `device` 状态，采集器离线时批量下线其设备，心跳超时扫描将失联设备标记离线；
+4. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，校验报文与主题设备号一致、设备与点位存在且启用后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
+5. **查询**：客户端通过 REST API 按设备、点位与时间范围查询历史数据；
+6. **控制**：客户端调用点位控制接口，平台校验设备、点位启用且 `writable=true` 后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"value","value":888}`；驱动按 `deviceId + pointKey` 定位点位，完成数据类型、字节序与缩放反向换算后写入点位地址（16 位写单寄存器，32 位写连续寄存器）。
+7. **安全与审计**：除登录接口与驱动拉取的配置快照外，请求需先在 `Authorization: Bearer <token>` 中携带登录 Token；平台基于 Redis 校验会话、按 `@RequirePerm` 注解校验权限，并对关键写操作异步记录操作审计日志（操作人、模块、动作、参数、结果、耗时与失败原因）。
 
 ## 技术栈
 
@@ -55,6 +57,9 @@ flowchart LR
 - 配置热更新：驱动每 30s 拉取配置快照，自动新增、取消采集任务
 - 数据订阅通配主题 `device/+/data`，报文携带 `pointKey`，支持多测点入库
 - MQTT QoS 1 消息上报与指令下发，`cleanSession=false` 保留会话订阅
+- 设备在线 / 离线检测：驱动定时上报心跳与采集健康状态（`modbusReachable`、`lastCollectSuccessAt`），平台有界队列按设备合并最新心跳后批量条件更新状态，心跳超时自动标记 `HEARTBEAT_TIMEOUT`
+- 采集器状态：retained `collector/{collectorId}/status` + MQTT 遗嘱 `OFFLINE/LWT` + 优雅停机 `OFFLINE/SHUTDOWN`，按状态时间戳丢弃迟到的旧状态，采集器离线时批量下线其设备
+- 设备状态边界保护：禁用/删除/未知设备的心跳被安全忽略，禁用立即离线并记录 `DISABLED`，重新启用后新心跳可恢复在线
 - 内存队列削峰 + 定时批量入库（500ms / 100 条）
 - 统一错误响应：管理接口通过全局异常处理返回 `400 / 401 / 403 / 404 / 409 / 500 / 503` 与 `ApiError` 结构
 - 认证与会话：`POST /api/auth/login` 签发 Redis 不透明 Token（滑动过期，默认 7200s），支持登出、修改密码与当前用户信息查询；`/api/collector/config` 与登录接口为白名单
@@ -75,10 +80,12 @@ iot-project/
 ├── sql/
 │   ├── schema.sql                   # 建库与 device_data 表
 │   ├── 02_device_task.sql           # 设备 / 点位 / 采集任务表与 sim-01 示例数据
-│   └── 03_security.sql              # 用户 / 角色 / 权限 / 关联表 / 操作审计表与初始数据
+│   ├── 03_security.sql              # 用户 / 角色 / 权限 / 关联表 / 操作审计表与初始数据
+│   └── 04_device_status.sql         # device 在线/采集健康/离线字段与索引、collector_status 表（幂等）
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
-│   │   ├── DataSubscriber.java              # MQTT 通配主题数据订阅入口（提取主题 deviceId）
+│   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status
+│   │   ├── status/                          # DeviceStatusIngestor：状态校验、按设备合并、单线程异步消费
 │   │   ├── ingest/                          # 入库质量：设备点位注册表、报文校验、拒绝统计
 │   │   ├── security/                        # AuthFilter / PermissionInterceptor / TokenService / SecurityConfig
 │   │   ├── audit/                           # @OperateLog 切面、异步写入器、审计模块枚举与 DTO
@@ -98,14 +105,16 @@ iot-project/
 │   │   │   └── ControlController.java       # 控制指令下发
 │   │   ├── service/
 │   │   │   ├── DeviceManagementService.java
+│   │   │   ├── DeviceStatusService.java              # 心跳/采集器状态/禁用/超时下线条件更新
 │   │   │   ├── CollectorConfigService.java           # 配置快照组装
 │   │   │   ├── AuthService.java / RbacAdminService.java / AuditLogService.java
 │   │   │   └── impl/
 │   │   │       ├── DeviceManagementServiceImpl.java  # 管理业务与校验
+│   │   │       ├── DeviceStatusServiceImpl.java      # 状态条件 SQL 更新与超时扫描
 │   │   │       ├── CollectorConfigServiceImpl.java
 │   │   │       ├── DeviceDataServiceImpl.java        # 队列缓冲 + 批量入库
 │   │   │       ├── AuthServiceImpl.java / RbacAdminServiceImpl.java / AuditLogServiceImpl.java
-│   │   ├── config/                          # MQTT 配置、异步审计线程池、MyBatis-Plus 分页插件
+│   │   ├── config/                          # MQTT / 设备状态 / 入库 / 安全 / 审计配置与 MyBatis-Plus 分页插件
 │   │   ├── exception/
 │   │   │   ├── ApiException.java            # 业务异常
 │   │   │   └── GlobalExceptionHandler.java  # 统一错误响应
@@ -113,9 +122,10 @@ iot-project/
 │   │   │   ├── ApiError.java
 │   │   │   ├── control/                     # 控制请求 / 响应 DTO
 │   │   │   ├── management/                  # 管理接口请求 DTO
+│   │   │   ├── status/                      # HeartbeatMessage / CollectorStatusMessage / 更新与事件 DTO
 │   │   │   └── security/                    # 登录 / 用户 / 角色 / 权限 / 审计 DTO
-│   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData / Sys*
-│   │   └── mapper/                          # MyBatis-Plus Mapper（Device* / Sys*）
+│   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData / CollectorStatus / Sys*
+│   │   └── mapper/                          # MyBatis-Plus Mapper（Device* / CollectorStatus / Sys*）
 │   └── src/main/resources/
 │       ├── application.example.yaml # 配置示例
 │       └── application.yaml         # 本地配置（git 忽略）
@@ -124,7 +134,7 @@ iot-project/
     │   ├── application.example.yaml # 配置示例
     │   └── application.yaml         # 本地配置（git 忽略）
     └── src/main/java/org/lhy/modbusdriver/
-        ├── collector/               # 配置加载、任务调度、设备连接、MQTT 网关、指令执行
+        ├── collector/               # 配置加载、任务调度、设备连接、健康跟踪、心跳与采集器状态、MQTT 网关
         └── ModbusTest.java          # 手动读取寄存器的调试入口
 ```
 
@@ -169,11 +179,12 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 
 - `sql/schema.sql`：建库与 `device_data` 表；
 - `sql/02_device_task.sql`：设备、点位、采集任务表与 `sim-01` 示例数据；
-- `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`。
+- `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`；
+- `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表。
 
 ```bash
 # Git Bash / macOS / Linux
-for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql; do
+for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -183,13 +194,18 @@ done
 Get-Content ./sql/schema.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/02_device_task.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/03_security.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/04_device_status.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 ```
 
-已有旧库升级到安全模块时，只需额外执行 `sql/03_security.sql`：
+已有旧库升级时，按需执行尚未应用的脚本（均可重复执行，不会影响已有数据）：
 
 ```bash
-docker exec -i my-mysql mysql -uroot -p123456 < sql/03_security.sql
+for f in sql/03_security.sql sql/04_device_status.sql; do
+  docker exec -i my-mysql mysql -uroot -p123456 < "$f"
+done
 ```
+
+> 设备在线状态功能依赖 `sql/04_device_status.sql` 新增的字段、索引与 `collector_status` 表，已有旧库在启动新版平台前必须先执行该脚本；`sql/03_security.sql` 仅旧库尚未包含安全模块时需要执行。
 
 > 初始管理员账号 `admin` / `admin123` 仅用于本地开发与演示，部署或公网使用前请立即通过 `POST /api/auth/changePassword` 修改密码。
 
@@ -212,7 +228,7 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
-示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
 
 安全模块新增 Redis 连接配置：
 
@@ -225,6 +241,31 @@ spring:
 ```
 
 > 已有的本地 `application.yaml` 如果还没有 `spring.data.redis` 配置，请按上方补上 `port: 6380`（或使用本机 6379 上的 Redis 时显式写 `port: 6379`）；Spring Boot 未配置时默认连接 `localhost:6379`。其余参数未配置时使用默认值，不写也可正常启动。
+
+设备在线状态相关新增配置（已有本地 `application.yaml` 未配置时均使用默认值，不写也可正常启动）：
+
+```yaml
+# iot-platform：MQTT 新增订阅主题与设备状态参数
+iot:
+  mqtt:
+    heartbeat-topic: device/+/heartbeat
+    collector-status-topic: collector/+/status
+  device-status:
+    heartbeat-timeout-ms: 30000   # 超过该时间未收到心跳判定 HEARTBEAT_TIMEOUT
+    check-interval-ms: 5000       # 超时扫描间隔
+    queue-capacity: 10000         # 状态信号有界队列容量
+    batch-size: 200               # 消费线程单批处理信号数
+```
+
+```yaml
+# modbus-driver：采集器标识与心跳周期
+iot:
+  collector:
+    id: collector-01              # 必须非空且匹配 ^[A-Za-z0-9_-]+$，与 iot.mqtt.client-id 解耦
+    heartbeat-interval-ms: 10000  # 心跳发布间隔
+```
+
+> 多实例部署说明：同一采集器只能运行一个实例；本地同时启动多个驱动实例时，每个实例必须配置不同的 `iot.collector.id` 与 `iot.mqtt.client-id`，否则 MQTT 会互相踢下线，心跳与遗嘱状态随之混乱。`iot.collector.id` 决定采集器状态主题 `collector/{collectorId}/status` 与设备心跳中的 `collectorId`，`iot.mqtt.client-id` 只是 MQTT 连接标识。
 
 ### 4. 启动应用
 
@@ -273,6 +314,8 @@ curl -H "Authorization: Bearer <token>" "http://localhost:8080/api/audit/logs?pa
 
 等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文，报文中包含 `deviceId`、`pointKey` 与 `value`。
 
+驱动启动并发布首条心跳后，`GET /api/devices/sim-01` 会返回设备在线状态字段：`online=true`、`reachable`、`lastHeartbeatAt`、`lastCollectSuccessAt`、`collectorId`，离线后还会记录 `offlineAt` 与 `offlineReason`。在 EMQX 控制台订阅 `device/sim-01/heartbeat` 可观察心跳报文，订阅 `collector/collector-01/status` 可立即收到 retained 的 `ONLINE/CONNECTED` 状态；停止驱动后应收到 `OFFLINE/SHUTDOWN`，异常断线时由 Broker 发布遗嘱 `OFFLINE/LWT`。
+
 ### 6. 运行测试
 
 ```bash
@@ -284,9 +327,10 @@ mvn test
 ```
 
 - 纯单元测试（JUnit/Mockito）不依赖外部环境；
-- Spring 上下文测试使用 Testcontainers（`mysql:8.0`、`emqx/emqx:6.3.3`、`redis:7`）自动拉起临时容器并在随机端口运行，`iot-platform` 使用仓库根目录 `sql/` 下全部脚本（含 `03_security.sql`）初始化测试库；只需本机 Docker 可用，无需先启动 Compose 基础设施，首次运行需拉取对应镜像；
+- Spring 上下文测试使用 Testcontainers（`mysql:8.0`、`emqx/emqx:6.3.3`、`redis:7`）自动拉起临时容器并在随机端口运行，`iot-platform` 使用仓库根目录 `sql/` 下全部脚本（含 `03_security.sql`、`04_device_status.sql`）初始化测试库；只需本机 Docker 可用，无需先启动 Compose 基础设施，首次运行需拉取对应镜像；
 - 测试使用 `test` profile（`src/test/resources/application-test.yaml`），数据源、MQTT 与 Redis 地址由容器动态注入，不依赖本地 `application.yaml`；驱动测试通过测试内本地 HTTP 桩服务返回空采集配置，不会访问本机 `8080`；
 - `SecurityIntegrationTest` 覆盖：白名单与 401 响应结构、登录 / 当前用户 / 登出、`operator` 角色只读与 403、修改密码后旧 Token 失效、写操作成功与失败审计日志异步落库及分页查询、RBAC 增删改与权限缓存主动失效；
+- `DeviceStatusIntegrationTest` 与 `DeviceStatusIngestorTest` 覆盖：心跳上线 / 可达性 / 超时离线、采集器 retained 状态与时间戳乱序丢弃、`LWT` / `SHUTDOWN` 下线、禁用 / 重新启用 / 删除边界，以及心跳按设备合并仅保留最新；驱动侧 `MqttGatewayTest` / `MqttGatewayIntegrationTest` / `HeartbeatPublisherTest` / `CollectorTaskExecutorTest` 覆盖 `collectorId` 校验、LWT 遗嘱与 retained 状态发布、心跳报文、采集健康跟踪与停机发布 `SHUTDOWN`；
 - 测试容器与 Compose 的 `3307/1883` 端口、`iot-project_mysql-data` 数据卷相互独立，测试结束后由 Testcontainers Ryuk 自动清理；
 - 只跑不依赖 Docker 的单元测试时可显式指定类，例如 `mvn -q -Dtest=IngestMessageValidatorTest test`。
 
@@ -356,6 +400,8 @@ mvn test
 | GET | `/api/devices/{deviceId}` | 查询单个设备 |
 | PUT | `/api/devices/{deviceId}` | 更新设备，`deviceId` 不可修改 |
 | DELETE | `/api/devices/{deviceId}?cascade=false` | 存在点位或任务时返回 `409`；`cascade=true` 时事务级联删除，返回 `204` |
+
+设备响应除基础配置字段外，还包含在线状态字段：`online`（是否在线）、`reachable`（最近一次心跳上报的 Modbus 可达性）、`lastHeartbeatAt`（最近一次心跳接收时间）、`lastCollectSuccessAt`（最近一次采集成功时间）、`offlineAt`、`offlineReason`（`HEARTBEAT_TIMEOUT` / `LWT` / `SHUTDOWN` / `COLLECTOR_OFFLINE` / `DISABLED`）与 `collectorId`（最近上报心跳的采集器）。更新设备不会用请求快照覆盖这些状态字段；禁用设备会立即置为离线并记录 `DISABLED`，重新启用不会清空历史离线信息，下一次新心跳到达后恢复在线。
 
 ### 点位管理
 
@@ -446,8 +492,17 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 | --- | --- | --- |
 | `device/{deviceId}/data` | 驱动 → 平台 | `{"deviceId":"sim-01","pointKey":"value","value":888}` |
 | `device/{deviceId}/cmd` | 平台 → 驱动 | `{"pointKey":"value","value":888}` |
+| `device/{deviceId}/heartbeat` | 驱动 → 平台 | `{"deviceId":"sim-01","collectorId":"collector-01","timestamp":1734480000000,"modbusReachable":true,"lastCollectSuccessAt":1734479990000}` |
+| `collector/{collectorId}/status` | 驱动 → 平台（retained） | `{"collectorId":"collector-01","status":"ONLINE","reason":"CONNECTED","timestamp":1734480000000}` |
 
 平台订阅 `device/+/data`，每个报文按 `deviceId + pointKey` 入库；驱动订阅 `device/+/cmd`，按主题中的设备 ID 与报文 `pointKey` 定位点位并执行写入。
+
+在线状态相关约定：
+
+- **心跳**：平台订阅 `device/+/heartbeat`，校验 `deviceId` 与主题一致、`collectorId` 非空、`timestamp > 0`；驱动默认每 10 秒发布一次，`modbusReachable=false` 表示采集器在线但 Modbus 设备不可达，平台仍保持设备在线并更新 `reachable=0`、`lastCollectSuccessAt`（无成功记录时为 `null`）。心跳接收时间取平台接收时间，不取报文 `timestamp`。
+- **采集器状态**：平台订阅 `collector/+/status`，驱动以 QoS 1 + retained 发布。连接成功与自动重连发布 `ONLINE/CONNECTED`，异常断线由 Broker 发布遗嘱 `OFFLINE/LWT`，优雅停机发布 `OFFLINE/SHUTDOWN` 后正常 disconnect；同一进程的连接、重连与遗嘱共用启动时固定的同一状态时间戳，停机 `SHUTDOWN` 使用停机时刻时间戳。
+- **乱序与僵尸状态**：平台在 `collector_status` 表持久化每个 `collectorId` 最近接受的 `(status, reason, status_time)`，收到 `timestamp < status_time` 的迟到消息直接丢弃，`timestamp >= status_time` 则接受覆盖（相同时间戳按接收顺序）；`OFFLINE` 时仅在 reason 为 `LWT` / `SHUTDOWN` 时原样记录，其余归为 `COLLECTOR_OFFLINE`，并批量下线该采集器下在线且启用中的设备。
+- **心跳校验与离线原因**：只有存在且 `enabled=1` 的设备会被心跳更新；禁用设备立即记录 `offline_reason='DISABLED'`，重新启用后需收到平台接收时间晚于禁用 `offline_at` 的新心跳才恢复在线；已删除或未知设备的心跳影响 0 行，静默忽略；超过 `heartbeat-timeout-ms` 未收到新心跳且仍在线的启用设备由定时扫描标记 `HEARTBEAT_TIMEOUT`。
 
 入库校验规则（在 `onMessage` 入队前执行）：
 
@@ -467,7 +522,9 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
 - **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
 - **点位级控制**：配置快照携带 `writable`，变更会触发热更新；平台在发布前校验点位被启用且参数有效的采集任务完整覆盖，并按 `dataType / scaleFactor / valueOffset` 同步校验控制值范围与缩放换算，非法值直接返回 `400/409`；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位拒绝执行并记录日志。
-- **优雅停机**：平台侧 MQTT 发布/订阅客户端与驱动侧 MQTT、Modbus 连接及采集线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
+- **设备在线检测**：心跳 MQTT 回调只做校验并入有界队列，按设备合并仅保留最新心跳，由单独单线程消费者批量条件更新数据库，避免回调线程同步写库阻塞；更新 SQL 以 `enabled=1`、`offline_at <= 接收时间`、`last_heartbeat_at <= 接收时间` 为条件，配合 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，保证超时扫描、采集器离线、禁用与并发心跳之间不会用旧数据覆盖新状态；设备离线 `offline_at` 使用平台接收时间。
+- **采集器状态与多实例**：`iot.collector.id` 与 MQTT `client-id` 解耦，启动时校验非空且匹配 `^[A-Za-z0-9_-]+$`；同一采集器只允许一个实例，多实例部署时各实例使用独立 `collectorId` 与 `clientId`。采集器 ONLINE 状态与遗嘱使用进程启动时固定的时间戳，避免 retained 消息乱序和僵尸状态；平台在 `collector_status` 表持久化最近接受的状态时间并丢弃更早时间戳的消息。
+- **优雅停机**：驱动按“停止配置刷新 → 停止采集任务并等待 → 停止心跳（等待在途发送）→ 发布 retained `OFFLINE/SHUTDOWN` 并正常断开 MQTT → 关闭 Modbus 连接”的顺序停机；平台侧 MQTT 发布/订阅客户端与设备状态消费线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
 - **认证与权限**：Token 为不透明 UUID 会话而非 JWT，服务端可通过 `user:tokens:{userId}` 反向索引一键注销某用户全部会话；Token 中不保存权限快照，用户权限按需从 `perm:user:{userId}` 缓存读取，缓存未命中才回源数据库（仅启用权限），角色 / 权限 / 用户变更时主动删除受影响缓存，避免权限变更后仍使用旧权限；缺少或无效 Token 返回 `401`，权限不足返回 `403`，Redis 故障返回 `503`，不泄露内部异常。
 - **操作审计**：`@OperateLog` 切面在控制器方法前后采集信息，业务线程只组装 `AuditLogDTO` 并提交给 `ThreadPoolTaskExecutor`（核心 2 / 最大 8 / 队列 200，拒绝策略 CallerRunsPolicy，停机等待任务完成），由独立线程写入 `sys_operate_log`；`logId` 唯一索引保证重试幂等，写入异常只记日志不影响业务结果；请求参数与响应结果超长截断，避免大报文撑爆表。
 - **MapStruct 对象转换**：审计日志 DTO→实体→响应、用户实体→用户响应通过 MapStruct 编译期生成映射实现（`maven-compiler-plugin` 配置 Lombok、lombok-mapstruct-binding、mapstruct-processor 注解处理器），实体不返回密码字段。
@@ -480,7 +537,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 安全模块为精简实现：仅有 Redis Token + 注解鉴权与 RBAC（无菜单 / 部门 / 数据权限、无公开注册，用户由管理员创建）；登录暂无验证码、失败次数限制与账号锁定；密码策略仅校验长度与两次输入一致；默认管理员 `admin` / `admin123` 为开发种子数据；生产部署需配合 HTTPS 并立即修改初始密码；
 - 分页目前仅覆盖审计日志查询，设备 / 点位 / 任务与用户 / 角色 / 权限列表仍为全量返回；成功响应未统一包裹，仅错误响应使用 `ApiError`；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
-- 未实现在线状态与告警；
+- 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
@@ -499,7 +556,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 接口安全：Redis Token 登录会话、`@RequirePerm` 注解鉴权、RBAC 用户 / 角色 / 权限管理、BCrypt 密码存储
 - [x] 操作审计：`@OperateLog` AOP + 异步线程池写入 MySQL，分页查询与 MapStruct 转换
 - [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
-- [ ] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
+- [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口
 - [ ] OpenAPI 接口文档、JWT 无状态鉴权（当前为 Redis Token 会话）

@@ -9,6 +9,7 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import org.lhy.iotplatform.config.MqttProperties;
 import org.lhy.iotplatform.service.DeviceDataService;
+import org.lhy.iotplatform.status.DeviceStatusIngestor;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
@@ -22,6 +23,7 @@ public class DataSubscriber implements CommandLineRunner {
     private static final String LEGACY_DATA_TOPIC = "device/sim-01/data";
 
     private final DeviceDataService deviceDataService;
+    private final DeviceStatusIngestor deviceStatusIngestor;
     private final MqttProperties mqttProperties;
 
     private MqttClient client;
@@ -50,11 +52,58 @@ public class DataSubscriber implements CommandLineRunner {
             deviceDataService.onMessage(extractDeviceId(t), payload);
         });
         log.info("已订阅 {}，等待数据", topic);
+
+        String heartbeatTopic = mqttProperties.getHeartbeatTopic();
+        client.subscribe(heartbeatTopic, mqttProperties.getQos(), (t, message) -> {
+            try {
+                String deviceId = extractHeartbeatDeviceId(t);
+                if (deviceId == null) {
+                    log.warn("丢弃无法识别的心跳主题 topic={}", t);
+                    return;
+                }
+                if (log.isDebugEnabled()) {
+                    log.debug("收到心跳 topic={} payload={}", t,
+                            new String(message.getPayload(), StandardCharsets.UTF_8));
+                }
+                deviceStatusIngestor.onHeartbeat(deviceId,
+                        new String(message.getPayload(), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                log.warn("处理心跳消息失败 topic={}: {}", t, e.toString());
+            }
+        });
+        log.info("已订阅 {}", heartbeatTopic);
+
+        String collectorStatusTopic = mqttProperties.getCollectorStatusTopic();
+        client.subscribe(collectorStatusTopic, mqttProperties.getQos(), (t, message) -> {
+            try {
+                String collectorId = extractCollectorId(t);
+                if (collectorId == null) {
+                    log.warn("丢弃无法识别的采集器状态主题 topic={}", t);
+                    return;
+                }
+                String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
+                log.info("收到采集器状态 topic={} payload={}", t, payload);
+                deviceStatusIngestor.onCollectorStatus(collectorId, payload);
+            } catch (Exception e) {
+                log.warn("处理采集器状态消息失败 topic={}: {}", t, e.toString());
+            }
+        });
+        log.info("已订阅 {}", collectorStatusTopic);
     }
 
     static String extractDeviceId(String topic) {
-        String prefix = "device/";
-        String suffix = "/data";
+        return extractTopicId(topic, "device/", "/data");
+    }
+
+    static String extractHeartbeatDeviceId(String topic) {
+        return extractTopicId(topic, "device/", "/heartbeat");
+    }
+
+    static String extractCollectorId(String topic) {
+        return extractTopicId(topic, "collector/", "/status");
+    }
+
+    private static String extractTopicId(String topic, String prefix, String suffix) {
         if (topic == null || !topic.startsWith(prefix) || !topic.endsWith(suffix)) {
             return null;
         }
@@ -63,8 +112,8 @@ public class DataSubscriber implements CommandLineRunner {
         if (end <= start) {
             return null;
         }
-        String deviceId = topic.substring(start, end);
-        return deviceId.isBlank() || deviceId.contains("/") ? null : deviceId;
+        String id = topic.substring(start, end);
+        return id.isBlank() || id.contains("/") ? null : id;
     }
 
     private void unsubscribeLegacyDataTopic() {

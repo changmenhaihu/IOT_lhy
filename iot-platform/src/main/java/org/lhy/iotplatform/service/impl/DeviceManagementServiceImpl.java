@@ -16,6 +16,7 @@ import org.lhy.iotplatform.mapper.CollectionTaskMapper;
 import org.lhy.iotplatform.mapper.DeviceMapper;
 import org.lhy.iotplatform.mapper.DevicePointMapper;
 import org.lhy.iotplatform.service.DeviceManagementService;
+import org.lhy.iotplatform.service.DeviceStatusService;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -45,6 +46,7 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     private final DeviceMapper deviceMapper;
     private final DevicePointMapper devicePointMapper;
     private final CollectionTaskMapper collectionTaskMapper;
+    private final DeviceStatusService deviceStatusService;
     private final ApplicationEventPublisher eventPublisher;
 
     @Override
@@ -76,6 +78,9 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("设备编号已存在: " + deviceId);
         }
+        if (!Boolean.TRUE.equals(device.getEnabled())) {
+            deviceStatusService.markDisabled(deviceId, null);
+        }
         Device saved = reloadDevice(device);
         publishConfigChanged();
         return saved;
@@ -89,10 +94,24 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
                 request.port(), request.slaveId(), request.enabled(), request.description());
         device.setCreatedAt(null);
         device.setUpdatedAt(null);
+        clearStatusFields(device);
         deviceMapper.updateById(device);
+        if (!Boolean.TRUE.equals(device.getEnabled())) {
+            deviceStatusService.markDisabled(deviceId, null);
+        }
         Device saved = reloadDevice(device);
         publishConfigChanged();
         return saved;
+    }
+
+    private void clearStatusFields(Device device) {
+        device.setOnline(null);
+        device.setReachable(null);
+        device.setLastHeartbeatAt(null);
+        device.setLastCollectSuccessAt(null);
+        device.setOfflineAt(null);
+        device.setOfflineReason(null);
+        device.setCollectorId(null);
     }
 
     @Override

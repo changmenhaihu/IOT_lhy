@@ -23,7 +23,14 @@ iot:
     subscriber-client-id: iot-platform-sub
     publisher-client-id-prefix: platform-publisher-
     data-topic: device/+/data
+    heartbeat-topic: device/+/heartbeat
+    collector-status-topic: collector/+/status
     qos: 1
+  device-status:
+    heartbeat-timeout-ms: 30000
+    check-interval-ms: 5000
+    queue-capacity: 10000
+    batch-size: 200
   ingest:
     batch-size: 100
     flush-interval-ms: 500

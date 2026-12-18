@@ -11,5 +11,7 @@ public class MqttProperties {
     private String subscriberClientId = "iot-platform-sub";
     private String publisherClientIdPrefix = "platform-publisher-";
     private String dataTopic = "device/+/data";
+    private String heartbeatTopic = "device/+/heartbeat";
+    private String collectorStatusTopic = "collector/+/status";
     private int qos = 1;
 }
