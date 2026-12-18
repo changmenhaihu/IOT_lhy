@@ -10,6 +10,9 @@ import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.iotplatform.annotation.OperateLog;
+import org.lhy.iotplatform.annotation.RequirePerm;
+import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.config.MqttProperties;
 import org.lhy.iotplatform.dto.control.PointControlRequest;
 import org.lhy.iotplatform.dto.control.PointControlResponse;
@@ -56,6 +59,8 @@ public class ControlController {
     }
 
     @PostMapping("/control")
+    @RequirePerm("control:execute")
+    @OperateLog(module = AuditModule.CONTROL, action = "下发控制指令")
     public PointControlResponse sendCommand(@PathVariable String deviceId,
                                             @PathVariable String pointKey,
                                             @Valid @RequestBody PointControlRequest request) {

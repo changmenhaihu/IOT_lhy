@@ -7,6 +7,10 @@ spring:
     username: test
     password: test
     driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
 
 mybatis-plus:
   configuration:
@@ -32,3 +36,10 @@ iot:
       refresh-interval-ms: 30000
       negative-cache-ttl-ms: 5000
       summary-interval-ms: 60000
+  security:
+    token-ttl-seconds: 7200
+    perm-cache-ttl-seconds: 1800
+  audit:
+    core-size: 2
+    max-size: 8
+    queue-capacity: 200

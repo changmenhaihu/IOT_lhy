@@ -2,6 +2,9 @@ package org.lhy.iotplatform.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.lhy.iotplatform.annotation.OperateLog;
+import org.lhy.iotplatform.annotation.RequirePerm;
+import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.management.CollectionTaskRequest;
 import org.lhy.iotplatform.entity.CollectionTask;
 import org.lhy.iotplatform.service.DeviceManagementService;
@@ -26,18 +29,23 @@ public class CollectionTaskController {
     private final DeviceManagementService deviceManagementService;
 
     @GetMapping
+    @RequirePerm("task:view")
     public List<CollectionTask> list(@PathVariable String deviceId) {
         return deviceManagementService.listTasks(deviceId);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @RequirePerm("task:add")
+    @OperateLog(module = AuditModule.TASK, action = "创建采集任务")
     public CollectionTask create(@PathVariable String deviceId,
                                  @Valid @RequestBody CollectionTaskRequest request) {
         return deviceManagementService.createTask(deviceId, request);
     }
 
     @PutMapping("/{taskId}")
+    @RequirePerm("task:update")
+    @OperateLog(module = AuditModule.TASK, action = "修改采集任务")
     public CollectionTask update(@PathVariable String deviceId,
                                  @PathVariable Long taskId,
                                  @Valid @RequestBody CollectionTaskRequest request) {
@@ -46,6 +54,8 @@ public class CollectionTaskController {
 
     @DeleteMapping("/{taskId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @RequirePerm("task:delete")
+    @OperateLog(module = AuditModule.TASK, action = "删除采集任务")
     public void delete(@PathVariable String deviceId, @PathVariable Long taskId) {
         deviceManagementService.deleteTask(deviceId, taskId);
     }

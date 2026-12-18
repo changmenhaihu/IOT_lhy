@@ -2,6 +2,9 @@ package org.lhy.iotplatform.controller;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.lhy.iotplatform.annotation.OperateLog;
+import org.lhy.iotplatform.annotation.RequirePerm;
+import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.management.DevicePointCreateRequest;
 import org.lhy.iotplatform.dto.management.DevicePointUpdateRequest;
 import org.lhy.iotplatform.entity.DevicePoint;
@@ -27,18 +30,23 @@ public class DevicePointController {
     private final DeviceManagementService deviceManagementService;
 
     @GetMapping
+    @RequirePerm("point:view")
     public List<DevicePoint> list(@PathVariable String deviceId) {
         return deviceManagementService.listPoints(deviceId);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @RequirePerm("point:add")
+    @OperateLog(module = AuditModule.POINT, action = "创建点位")
     public DevicePoint create(@PathVariable String deviceId,
                               @Valid @RequestBody DevicePointCreateRequest request) {
         return deviceManagementService.createPoint(deviceId, request);
     }
 
     @PutMapping("/{pointKey}")
+    @RequirePerm("point:update")
+    @OperateLog(module = AuditModule.POINT, action = "修改点位")
     public DevicePoint update(@PathVariable String deviceId,
                               @PathVariable String pointKey,
                               @Valid @RequestBody DevicePointUpdateRequest request) {
@@ -47,6 +55,8 @@ public class DevicePointController {
 
     @DeleteMapping("/{pointKey}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @RequirePerm("point:delete")
+    @OperateLog(module = AuditModule.POINT, action = "删除点位")
     public void delete(@PathVariable String deviceId, @PathVariable String pointKey) {
         deviceManagementService.deletePoint(deviceId, pointKey);
     }

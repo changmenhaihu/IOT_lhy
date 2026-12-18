@@ -26,16 +26,25 @@ public abstract class AbstractIntegrationTest {
                     "/docker-entrypoint-initdb.d/01_schema.sql")
             .withCopyFileToContainer(
                     MountableFile.forClasspathResource("db/02_device_task.sql"),
-                    "/docker-entrypoint-initdb.d/02_device_task.sql");
+                    "/docker-entrypoint-initdb.d/02_device_task.sql")
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("db/03_security.sql"),
+                    "/docker-entrypoint-initdb.d/03_security.sql");
 
     protected static final GenericContainer<?> EMQX = new GenericContainer<>(DockerImageName.parse("emqx/emqx:6.3.3"))
             .withExposedPorts(1883)
             .waitingFor(Wait.forListeningPorts(1883))
             .withStartupTimeout(Duration.ofSeconds(90));
 
+    protected static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7"))
+            .withExposedPorts(6379)
+            .waitingFor(Wait.forListeningPort())
+            .withStartupTimeout(Duration.ofSeconds(60));
+
     static {
         MYSQL.start();
         EMQX.start();
+        REDIS.start();
     }
 
     @DynamicPropertySource
@@ -45,5 +54,7 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
         registry.add("iot.mqtt.broker-url", () -> "tcp://" + EMQX.getHost() + ":" + EMQX.getMappedPort(1883));
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }
 }

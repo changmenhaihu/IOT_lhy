@@ -21,6 +21,13 @@ services:
       # 初始化 SQL 脚本目录（可选）
       # - ./docker/mysql-init:/docker-entrypoint-initdb.d
 
+  # Redis：登录 Token 会话与权限缓存（本机 6379 被本地 redis-server 占用，映射到 6380）
+  redis:
+    image: redis:7
+    container_name: my-redis
+    ports:
+      - "6380:6379"
+
     # 3. Modbus 模拟器 (使用 oitc/modbus-server 镜像)
   modbus-sim:
     image: oitc/modbus-server:latest
