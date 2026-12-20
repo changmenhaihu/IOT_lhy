@@ -17,4 +17,5 @@ public class CollectorProperties {
     private long shutdownJoinTimeoutMs = 6000;
     private long reconnectBaseBackoffMs = 1000;
     private long reconnectMaxBackoffMs = 30000;
+    private long commandDedupTtlMs = 120000;
 }

@@ -18,12 +18,12 @@ flowchart LR
 
     SIM <-- "Modbus TCP<br/>保持寄存器读写" --> DRV
     DRV -. "每 30s 拉取 /api/collector/config" .-> PLAT
-    DRV -- "发布 device/{deviceId}/data 与 heartbeat" --> MQ
+    DRV -- "发布 device/{deviceId}/data、heartbeat 与 device/{deviceId}/cmd/ack" --> MQ
     DRV -- "发布 retained collector/{collectorId}/status（含遗嘱）" --> MQ
-    MQ -- "订阅 device/+/data、device/+/heartbeat、collector/+/status" --> PLAT
+    MQ -- "订阅 device/+/data、device/+/heartbeat、collector/+/status、device/+/cmd/ack" --> PLAT
     PLAT -- "发布 device/{deviceId}/cmd" --> MQ
     MQ -- "订阅 device/+/cmd" --> DRV
-    PLAT -- "批量写入 / 配置快照 / 设备状态 / RBAC / 审计日志" --> DB
+    PLAT -- "批量写入 / 配置快照 / 设备状态 / 指令生命周期 / RBAC / 审计日志" --> DB
     PLAT -- "Token 会话 / 权限缓存" --> REDIS
     CLIENT -- "登录获取 Token<br/>设备 / 点位 / 任务管理<br/>历史数据 / 控制指令" --> PLAT
 ```
@@ -35,7 +35,7 @@ flowchart LR
 3. **在线状态**：`modbus-driver` 每 10 秒向 `device/{deviceId}/heartbeat` 发布心跳（含 `collectorId`、`modbusReachable`、`lastCollectSuccessAt`），并在 `collector/{collectorId}/status` 发布 retained 的采集器状态（连接与重连为 `ONLINE/CONNECTED`，MQTT 遗嘱为 `OFFLINE/LWT`，优雅停机为 `OFFLINE/SHUTDOWN`）；`iot-platform` 订阅 `device/+/heartbeat` 与 `collector/+/status`，心跳入有界队列按设备合并最新后由单线程批量条件更新 `device` 状态，采集器离线时批量下线其设备，心跳超时扫描将失联设备标记离线；
 4. **入库**：`iot-platform` 订阅通配主题 `device/+/data`，校验报文与主题设备号一致、设备与点位存在且启用后放入内存队列，定时任务每 500ms 批量写入 MySQL（单批最多 100 条）；
 5. **查询**：客户端通过 REST API 按设备、点位与时间范围查询历史数据；
-6. **控制**：客户端调用点位控制接口，平台校验设备、点位启用且 `writable=true` 后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"value","value":888}`；驱动按 `deviceId + pointKey` 定位点位，完成数据类型、字节序与缩放反向换算后写入点位地址（16 位写单寄存器，32 位写连续寄存器）。
+6. **控制**：客户端调用点位控制接口，平台校验设备、点位启用且 `writable=true`、点位被启用任务覆盖及控制值合法后，生成 `commandId` 并落库 `device_command`（状态 `SENT`），向 `device/{deviceId}/cmd` 发布带 `commandId`、`attempt`、`issuedAt`、`expiresAt` 的指令并立即返回 `202 Accepted`；`modbus-driver` 在单线程 `command-handler` 中校验过期时间、定位点位，完成数据类型、字节序与缩放反向换算后写入寄存器（16 位写单寄存器，32 位写连续寄存器），随后向 `device/{deviceId}/cmd/ack` 发布 `SUCCESS/FAILED` 回执；平台订阅 `device/+/cmd/ack`，经有界队列异步按状态机更新指令状态，并定时扫描超时未回执的 `SENT` 指令：未达最大尝试次数则递增 `attempt` 重发，达到后标记 `TIMEOUT`，超时后到达的迟到 ACK 会把状态覆盖为实际 `SUCCESS/FAILED` 并标记 `lateAck=true`、保留 `timeoutAt`；客户端可通过 `GET /api/commands/{commandId}` 查询执行状态。
 7. **安全与审计**：除登录接口与驱动拉取的配置快照外，请求需先在 `Authorization: Bearer <token>` 中携带登录 Token；平台基于 Redis 校验会话、按 `@RequirePerm` 注解校验权限，并对关键写操作异步记录操作审计日志（操作人、模块、动作、参数、结果、耗时与失败原因）。
 
 ## 技术栈
@@ -54,6 +54,9 @@ flowchart LR
 - Modbus TCP 保持寄存器采集与写入
 - 多设备、多点位、多采集任务管理：设备 / 点位 / 任务 REST API，参数校验与级联删除
 - 多设备 / 多点位控制：按 `deviceId + pointKey` 路由，校验 `writable`，支持 `UINT16 / INT16 / UINT32 / INT32 / FLOAT32`
+- 控制指令生命周期：`POST .../control` 返回 `202 Accepted` 与 `commandId/status/attempt`；指令落库 `device_command`，无 ACK 时按 `ack-timeout-ms` 与 `max-attempts` 自动重试，全部超时标记 `TIMEOUT`（`ACK_TIMEOUT`）；超时后到达的迟到 ACK 将状态覆盖为实际 `SUCCESS/FAILED` 并标记 `lateAck=true`、保留 `timeoutAt`；`GET /api/commands/{commandId}` 查询执行状态
+- 指令 ACK 入队：平台订阅 `device/+/cmd/ack`，校验主题与报文 `deviceId` 一致及字段合法性后放入有界队列（默认 1000），由单线程消费者条件更新指令状态，队列满时丢弃并节流告警
+- 驱动执行可靠性与幂等：指令在单线程有界队列（`command-handler`，容量 100）执行，ACK 区分永久失败与可重试失败（`errorCode/retryable`）；成功及确定性永久失败（过期、点位不存在、只读、值非法）结果按 `commandId` 短时缓存（默认 120s），MQTT 重投不重复判定/写寄存器；无 `commandId` 的旧格式指令直接丢弃并告警
 - 配置热更新：驱动每 30s 拉取配置快照，自动新增、取消采集任务
 - 数据订阅通配主题 `device/+/data`，报文携带 `pointKey`，支持多测点入库
 - MQTT QoS 1 消息上报与指令下发，`cleanSession=false` 保留会话订阅
@@ -81,10 +84,12 @@ iot-project/
 │   ├── schema.sql                   # 建库与 device_data 表
 │   ├── 02_device_task.sql           # 设备 / 点位 / 采集任务表与 sim-01 示例数据
 │   ├── 03_security.sql              # 用户 / 角色 / 权限 / 关联表 / 操作审计表与初始数据
-│   └── 04_device_status.sql         # device 在线/采集健康/离线字段与索引、collector_status 表（幂等）
+│   ├── 04_device_status.sql         # device 在线/采集健康/离线字段与索引、collector_status 表（幂等）
+│   └── 05_command.sql               # device_command 控制指令生命周期表（幂等）
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
-│   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status
+│   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status / cmd ack
+│   │   ├── command/                         # CommandPublisher（指令发布端）、CommandAckIngestor（ACK 校验与有界队列异步消费）
 │   │   ├── status/                          # DeviceStatusIngestor：状态校验、按设备合并、单线程异步消费
 │   │   ├── ingest/                          # 入库质量：设备点位注册表、报文校验、拒绝统计
 │   │   ├── security/                        # AuthFilter / PermissionInterceptor / TokenService / SecurityConfig
@@ -102,30 +107,34 @@ iot-project/
 │   │   │   ├── CollectionTaskController.java# 采集任务管理
 │   │   │   ├── CollectorConfigController.java # 配置快照（白名单）
 │   │   │   ├── DeviceDataController.java    # 历史数据查询
-│   │   │   └── ControlController.java       # 控制指令下发
+│   │   │   ├── ControlController.java       # 控制指令下发（202 受理）
+│   │   │   └── CommandController.java       # 控制指令执行状态查询
 │   │   ├── service/
 │   │   │   ├── DeviceManagementService.java
 │   │   │   ├── DeviceStatusService.java              # 心跳/采集器状态/禁用/超时下线条件更新
+│   │   │   ├── DeviceCommandService.java             # 指令下发、ACK 状态机、重试/超时扫描与状态查询
 │   │   │   ├── CollectorConfigService.java           # 配置快照组装
 │   │   │   ├── AuthService.java / RbacAdminService.java / AuditLogService.java
 │   │   │   └── impl/
 │   │   │       ├── DeviceManagementServiceImpl.java  # 管理业务与校验
 │   │   │       ├── DeviceStatusServiceImpl.java      # 状态条件 SQL 更新与超时扫描
+│   │   │       ├── DeviceCommandServiceImpl.java     # 指令落库、条件 SQL CAS 状态机、重试抢占与超时标记
 │   │   │       ├── CollectorConfigServiceImpl.java
 │   │   │       ├── DeviceDataServiceImpl.java        # 队列缓冲 + 批量入库
 │   │   │       ├── AuthServiceImpl.java / RbacAdminServiceImpl.java / AuditLogServiceImpl.java
-│   │   ├── config/                          # MQTT / 设备状态 / 入库 / 安全 / 审计配置与 MyBatis-Plus 分页插件
+│   │   ├── config/                          # MQTT / 设备状态 / 指令生命周期 / 入库 / 安全 / 审计配置与 MyBatis-Plus 分页插件
 │   │   ├── exception/
 │   │   │   ├── ApiException.java            # 业务异常
 │   │   │   └── GlobalExceptionHandler.java  # 统一错误响应
 │   │   ├── dto/
 │   │   │   ├── ApiError.java
 │   │   │   ├── control/                     # 控制请求 / 响应 DTO
+│   │   │   ├── command/                     # 指令下发 / ACK 消息、ACK 事件与状态响应 DTO
 │   │   │   ├── management/                  # 管理接口请求 DTO
 │   │   │   ├── status/                      # HeartbeatMessage / CollectorStatusMessage / 更新与事件 DTO
 │   │   │   └── security/                    # 登录 / 用户 / 角色 / 权限 / 审计 DTO
-│   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData / CollectorStatus / Sys*
-│   │   └── mapper/                          # MyBatis-Plus Mapper（Device* / CollectorStatus / Sys*）
+│   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData / CollectorStatus / DeviceCommand / Sys*
+│   │   └── mapper/                          # MyBatis-Plus Mapper（Device* / CollectorStatus / DeviceCommand / Sys*）
 │   └── src/main/resources/
 │       ├── application.example.yaml # 配置示例
 │       └── application.yaml         # 本地配置（git 忽略）
@@ -134,7 +143,8 @@ iot-project/
     │   ├── application.example.yaml # 配置示例
     │   └── application.yaml         # 本地配置（git 忽略）
     └── src/main/java/org/lhy/modbusdriver/
-        ├── collector/               # 配置加载、任务调度、设备连接、健康跟踪、心跳与采集器状态、MQTT 网关
+        ├── collector/               # 配置加载、任务调度、设备连接、健康跟踪、心跳、采集器状态、MQTT 网关、指令执行与幂等缓存
+        ├── dto/command/             # 指令下发报文与 ACK DTO
         └── ModbusTest.java          # 手动读取寄存器的调试入口
 ```
 
@@ -180,11 +190,12 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 - `sql/schema.sql`：建库与 `device_data` 表；
 - `sql/02_device_task.sql`：设备、点位、采集任务表与 `sim-01` 示例数据；
 - `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`；
-- `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表。
+- `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表；
+- `sql/05_command.sql`：创建 `device_command` 控制指令生命周期表（`command_id` 唯一、状态、尝试次数、重试/过期时间、迟到 ACK 标记、错误信息等）及 `idx_device_command_retry`、`idx_device_command_device_created` 索引。
 
 ```bash
 # Git Bash / macOS / Linux
-for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql; do
+for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -195,17 +206,18 @@ Get-Content ./sql/schema.sql -Raw | docker exec -i my-mysql mysql -uroot -p12345
 Get-Content ./sql/02_device_task.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/03_security.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/04_device_status.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/05_command.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 ```
 
 已有旧库升级时，按需执行尚未应用的脚本（均可重复执行，不会影响已有数据）：
 
 ```bash
-for f in sql/03_security.sql sql/04_device_status.sql; do
+for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
 
-> 设备在线状态功能依赖 `sql/04_device_status.sql` 新增的字段、索引与 `collector_status` 表，已有旧库在启动新版平台前必须先执行该脚本；`sql/03_security.sql` 仅旧库尚未包含安全模块时需要执行。
+> 设备在线状态功能依赖 `sql/04_device_status.sql` 新增的字段、索引与 `collector_status` 表，控制指令生命周期功能依赖 `sql/05_command.sql` 新增的 `device_command` 表；已有旧库在启动新版平台前必须先执行这两个脚本；`sql/03_security.sql` 仅旧库尚未包含安全模块时需要执行。
 
 > 初始管理员账号 `admin` / `admin123` 仅用于本地开发与演示，部署或公网使用前请立即通过 `POST /api/auth/changePassword` 修改密码。
 
@@ -228,7 +240,7 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
-示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、指令生命周期参数（`iot.command`：`ack-timeout-ms` 默认 5000、`max-attempts` 默认 3、`scan-interval-ms` 默认 1000、`ack-queue-capacity` 默认 1000）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
 
 安全模块新增 Redis 连接配置：
 
@@ -263,6 +275,27 @@ iot:
   collector:
     id: collector-01              # 必须非空且匹配 ^[A-Za-z0-9_-]+$，与 iot.mqtt.client-id 解耦
     heartbeat-interval-ms: 10000  # 心跳发布间隔
+```
+
+控制指令生命周期相关新增配置（已有本地 `application.yaml` 未配置时均使用默认值，不写也可正常启动）：
+
+```yaml
+# iot-platform：MQTT 指令 ACK 订阅主题与指令生命周期参数
+iot:
+  mqtt:
+    command-ack-topic: device/+/cmd/ack
+  command:
+    ack-timeout-ms: 5000      # 单次指令等待 ACK 超时时间
+    max-attempts: 3           # 最大尝试次数（含首次下发）
+    scan-interval-ms: 1000    # 超时重试 / TIMEOUT 扫描间隔
+    ack-queue-capacity: 1000  # 指令 ACK 有界队列容量
+```
+
+```yaml
+# modbus-driver：指令执行幂等缓存 TTL
+iot:
+  collector:
+    command-dedup-ttl-ms: 120000  # 同一 commandId 终态结果缓存时间
 ```
 
 > 多实例部署说明：同一采集器只能运行一个实例；本地同时启动多个驱动实例时，每个实例必须配置不同的 `iot.collector.id` 与 `iot.mqtt.client-id`，否则 MQTT 会互相踢下线，心跳与遗嘱状态随之混乱。`iot.collector.id` 决定采集器状态主题 `collector/{collectorId}/status` 与设备心跳中的 `collectorId`，`iot.mqtt.client-id` 只是 MQTT 连接标识。
@@ -301,18 +334,22 @@ curl "http://localhost:8080/api/collector/config"   # 白名单接口，无需 T
 curl -H "Authorization: Bearer <token>" "http://localhost:8080/api/devices/sim-01/data?limit=10"
 
 # 4) 下发控制指令，将 sim-01 的 value 点位写为 888（点位需 writable=true）
-curl -X POST "http://localhost:8080/api/devices/sim-01/points/value/control" \
+#    返回 202 Accepted，响应包含 commandId、status=SENT、attempt
+curl -i -X POST "http://localhost:8080/api/devices/sim-01/points/value/control" \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"value":888}'
 
-# 5) 查询操作审计日志（需要 log:view 权限）
+# 5) 使用上一步返回的 commandId 查询指令执行状态（SENT -> SUCCESS / FAILED / TIMEOUT）
+curl -H "Authorization: Bearer <token>" "http://localhost:8080/api/commands/<commandId>"
+
+# 6) 查询操作审计日志（需要 log:view 权限）
 curl -H "Authorization: Bearer <token>" "http://localhost:8080/api/audit/logs?page=1&size=10"
 ```
 
 新库由 `sql/02_device_task.sql` 初始化时 `sim-01/value` 已设为可写；已有旧库如仍为只读，可通过 `PUT /api/devices/sim-01/points/value` 将 `writable` 设为 `true`。
 
-等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文，报文中包含 `deviceId`、`pointKey` 与 `value`。
+等待约 5 秒后再次查询，`metricValue` 应变为 `888`。也可以在 EMQX 控制台的 WebSocket 客户端中订阅 `device/sim-01/data` 观察实时报文，报文中包含 `deviceId`、`pointKey` 与 `value`；订阅 `device/sim-01/cmd` 可观察带 `commandId`、`attempt`、`expiresAt` 的下发报文，订阅 `device/sim-01/cmd/ack` 可观察驱动回执（`SUCCESS` 或带 `errorCode/retryable` 的 `FAILED`）。
 
 驱动启动并发布首条心跳后，`GET /api/devices/sim-01` 会返回设备在线状态字段：`online=true`、`reachable`、`lastHeartbeatAt`、`lastCollectSuccessAt`、`collectorId`，离线后还会记录 `offlineAt` 与 `offlineReason`。在 EMQX 控制台订阅 `device/sim-01/heartbeat` 可观察心跳报文，订阅 `collector/collector-01/status` 可立即收到 retained 的 `ONLINE/CONNECTED` 状态；停止驱动后应收到 `OFFLINE/SHUTDOWN`，异常断线时由 Broker 发布遗嘱 `OFFLINE/LWT`。
 
@@ -327,10 +364,11 @@ mvn test
 ```
 
 - 纯单元测试（JUnit/Mockito）不依赖外部环境；
-- Spring 上下文测试使用 Testcontainers（`mysql:8.0`、`emqx/emqx:6.3.3`、`redis:7`）自动拉起临时容器并在随机端口运行，`iot-platform` 使用仓库根目录 `sql/` 下全部脚本（含 `03_security.sql`、`04_device_status.sql`）初始化测试库；只需本机 Docker 可用，无需先启动 Compose 基础设施，首次运行需拉取对应镜像；
+- Spring 上下文测试使用 Testcontainers（`mysql:8.0`、`emqx/emqx:6.3.3`、`redis:7`）自动拉起临时容器并在随机端口运行，`iot-platform` 使用仓库根目录 `sql/` 下全部脚本（含 `03_security.sql`、`04_device_status.sql`、`05_command.sql`）初始化测试库；只需本机 Docker 可用，无需先启动 Compose 基础设施，首次运行需拉取对应镜像；
 - 测试使用 `test` profile（`src/test/resources/application-test.yaml`），数据源、MQTT 与 Redis 地址由容器动态注入，不依赖本地 `application.yaml`；驱动测试通过测试内本地 HTTP 桩服务返回空采集配置，不会访问本机 `8080`；
 - `SecurityIntegrationTest` 覆盖：白名单与 401 响应结构、登录 / 当前用户 / 登出、`operator` 角色只读与 403、修改密码后旧 Token 失效、写操作成功与失败审计日志异步落库及分页查询、RBAC 增删改与权限缓存主动失效；
 - `DeviceStatusIntegrationTest` 与 `DeviceStatusIngestorTest` 覆盖：心跳上线 / 可达性 / 超时离线、采集器 retained 状态与时间戳乱序丢弃、`LWT` / `SHUTDOWN` 下线、禁用 / 重新启用 / 删除边界，以及心跳按设备合并仅保留最新；驱动侧 `MqttGatewayTest` / `MqttGatewayIntegrationTest` / `HeartbeatPublisherTest` / `CollectorTaskExecutorTest` 覆盖 `collectorId` 校验、LWT 遗嘱与 retained 状态发布、心跳报文、采集健康跟踪与停机发布 `SHUTDOWN`；
+- `CommandAckIngestorTest`、`DeviceCommandIntegrationTest` 与 `DataSubscriberTest` 覆盖：控制接口 `202` 受理与 MQTT 下发、MQTT `SUCCESS` ACK 与重复/陈旧 ACK 忽略、无 ACK 重试至 `TIMEOUT` 及迟到 ACK 覆盖（`lateAck=true`、保留 `timeoutAt`）、可重试失败记录并触发重试、永久失败与达到最大尝试次数终止、ACK 入队校验与队列满恢复、控制权限与参数校验边界；驱动侧 `CommandHandlerTest` 与 `MqttGatewayIntegrationTest` 覆盖 `command-handler` 线程执行、ACK 发布、驱动幂等缓存与 TTL、过期指令及错误分类（永久失败 / 可重试失败）；
 - 测试容器与 Compose 的 `3307/1883` 端口、`iot-project_mysql-data` 数据卷相互独立，测试结束后由 Testcontainers Ryuk 自动清理；
 - 只跑不依赖 Docker 的单元测试时可显式指定类，例如 `mvn -q -Dtest=IngestMessageValidatorTest test`。
 
@@ -386,10 +424,11 @@ mvn test
 | `GET /api/devices/{deviceId}/tasks`；`POST` / `PUT` / `DELETE` 任务 | `task:view`；`task:add`、`task:update`、`task:delete`（写操作记录审计） |
 | `GET /api/devices/{deviceId}/data` | `data:view` |
 | `POST /api/devices/{deviceId}/points/{pointKey}/control` | `control:execute`（记录审计） |
+| `GET /api/commands/{commandId}` | `control:execute` |
 | `GET /api/audit/logs` | `log:view` |
 | `GET /api/collector/config`、`POST /api/auth/login` | 白名单，无需 Token |
 
-内置角色：`admin`（超级管理员）拥有全部 29 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`，可查看设备 / 点位 / 任务 / 历史数据并下发控制指令，不能执行任何增删改与安全、审计查询。
+内置角色：`admin`（超级管理员）拥有全部 29 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态，不能执行任何增删改与安全、审计查询。
 
 ### 设备管理
 
@@ -427,7 +466,8 @@ mvn test
 | --- | --- | --- | --- |
 | GET | `/api/collector/config` | - | 驱动拉取的配置快照 |
 | GET | `/api/devices/{deviceId}/data` | `pointKey`：点位标识（可选）；`from`、`to`：ISO-8601 时间（可选）；`limit`：默认 100，最大 500 | 按接收时间倒序返回历史数据，可按点位过滤 |
-| POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用、`writable=true`、点位被启用任务覆盖及控制值范围/缩放换算后，向 `device/{deviceId}/cmd` 发布 `{"pointKey":"...","value":...}` |
+| POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用、`writable=true`、点位被启用任务覆盖及控制值范围/缩放换算后，落库 `device_command`（`SENT`）并向 `device/{deviceId}/cmd` 发布带 `commandId/attempt/issuedAt/expiresAt` 的指令，返回 `202 Accepted` |
+| GET | `/api/commands/{commandId}` | - | 需 `control:execute` 权限；查询指令当前状态、尝试次数、错误信息、`lateAck` 与各时间戳 |
 
 请求字段约定：
 
@@ -472,30 +512,65 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 管理接口常见状态码：`400` 参数校验失败或请求体格式错误、`401` 未登录或 Token 失效、`403` 权限不足或账号被禁用、`404` 资源不存在、`409` 唯一键冲突或存在子资源、`500` 未预期异常、`503` 认证服务（Redis）不可用。
 
-控制接口返回示例与状态码：
+控制接口返回示例（`202 Accepted`）：
 
 ```json
 {
+  "commandId": "0d5a6a1e-6f0e-4f4e-9d6a-2a0f6f5f9c11",
   "deviceId": "sim-01",
   "pointKey": "value",
   "value": 888,
+  "status": "SENT",
+  "attempt": 1,
   "topic": "device/sim-01/cmd"
 }
 ```
 
-- `400`：请求体缺失或 `value` 为空，或控制值按点位 `scaleFactor / valueOffset` 换算后不是整数、超出点位数据类型范围（`UINT16 / INT16 / UINT32 / INT32 / FLOAT32`）；`404`：设备或点位不存在；`409`：设备 / 点位已禁用、点位 `writable=false`、点位未被启用的采集任务覆盖或点位配置异常；`503`：MQTT 发布端未连接或发布失败。
-- 平台侧在发布 MQTT 前先校验点位是否被启用的采集任务完整覆盖（与驱动任务范围规则一致），并校验控制值范围与缩放换算，合法值才会下发；驱动侧会再次校验点位可写、数据类型范围与缩放换算。接口返回成功只代表指令已发布到 MQTT，当前暂无执行 ACK。
+指令状态查询响应示例（`GET /api/commands/{commandId}`）：
+
+```json
+{
+  "commandId": "0d5a6a1e-6f0e-4f4e-9d6a-2a0f6f5f9c11",
+  "deviceId": "sim-01",
+  "pointKey": "value",
+  "value": 888,
+  "status": "SUCCESS",
+  "attempt": 1,
+  "maxAttempts": 3,
+  "errorCode": null,
+  "errorMessage": null,
+  "lateAck": false,
+  "createdAt": "2026-12-20T10:00:00.123",
+  "lastSentAt": "2026-12-20T10:00:00.123",
+  "ackedAt": "2026-12-20T10:00:00.456",
+  "timeoutAt": null
+}
+```
+
+- 控制接口状态码：`400` 请求体缺失或 `value` 为空，或控制值按点位 `scaleFactor / valueOffset` 换算后不是整数、超出点位数据类型范围；`404` 设备或点位不存在；`409` 设备 / 点位已禁用、点位 `writable=false`、点位未被启用的采集任务覆盖或点位配置异常；`503` 仅当 MQTT 控制发布端未连接（此时不创建指令记录）。指令落库后首次发布失败仍返回 `202`，由超时扫描任务按重试间隔重新发布。
+- 返回 `202` 只代表平台已校验并记录指令，不代表设备已执行；执行结果通过 `GET /api/commands/{commandId}` 查询，未知 `commandId` 返回 `404`。
+- 指令状态机：`SENT`（已落库并已尝试首次发布）→ `SUCCESS` / `FAILED` / `TIMEOUT`。`SENT` 状态下单次等待 `ack-timeout-ms`（默认 5000ms），超时后若 `attempt < max-attempts`（默认 3）则递增 `attempt` 重发；达到最大尝试次数仍无有效 ACK 则置为 `TIMEOUT`（`errorCode=ACK_TIMEOUT`）。指令 `expiresAt = 创建时间 + ackTimeoutMs * maxAttempts + 5s`，驱动对过期指令返回永久失败 `COMMAND_EXPIRED`。
+- 驱动 ACK 处理：`SUCCESS` ACK 在任意 `attempt` 下均可将 `SENT` 收敛为 `SUCCESS`；`FAILED` ACK 仅接受与当前 `attempt` 相同的尝试，`retryable=false` 或已达到最大尝试次数时置为终态 `FAILED`，`retryable=true` 时仅记录 `errorCode/errorMessage` 并保持 `SENT` 等待重试；`TIMEOUT` 后到达的迟到 ACK 会将状态覆盖为实际 `SUCCESS/FAILED`，置 `lateAck=true` 并保留 `timeoutAt`；终态（`SUCCESS/FAILED`）的重复 ACK 与陈旧 `attempt` 的失败 ACK 被忽略；主题与报文 `deviceId` 不一致或未知 `commandId` 的 ACK 被忽略。
+- 离线设备不做 fail-fast，仍按 ACK 超时与最大尝试次数推进；驱动未刷新配置、通道忙或设备不可达等场景由 ACK 或超时体现。
 
 ## MQTT 主题约定
 
 | 主题 | 方向 | Payload 示例 |
 | --- | --- | --- |
 | `device/{deviceId}/data` | 驱动 → 平台 | `{"deviceId":"sim-01","pointKey":"value","value":888}` |
-| `device/{deviceId}/cmd` | 平台 → 驱动 | `{"pointKey":"value","value":888}` |
+| `device/{deviceId}/cmd` | 平台 → 驱动 | `{"commandId":"0d5a6a1e-6f0e-4f4e-9d6a-2a0f6f5f9c11","pointKey":"value","value":888,"attempt":1,"issuedAt":1734480000000,"expiresAt":1734480015000}` |
+| `device/{deviceId}/cmd/ack` | 驱动 → 平台 | `{"commandId":"0d5a6a1e-6f0e-4f4e-9d6a-2a0f6f5f9c11","deviceId":"sim-01","status":"SUCCESS","errorCode":null,"errorMessage":null,"retryable":false,"attempt":1,"collectorId":"collector-01","timestamp":1734480000456}` |
 | `device/{deviceId}/heartbeat` | 驱动 → 平台 | `{"deviceId":"sim-01","collectorId":"collector-01","timestamp":1734480000000,"modbusReachable":true,"lastCollectSuccessAt":1734479990000}` |
 | `collector/{collectorId}/status` | 驱动 → 平台（retained） | `{"collectorId":"collector-01","status":"ONLINE","reason":"CONNECTED","timestamp":1734480000000}` |
 
-平台订阅 `device/+/data`，每个报文按 `deviceId + pointKey` 入库；驱动订阅 `device/+/cmd`，按主题中的设备 ID 与报文 `pointKey` 定位点位并执行写入。
+平台订阅 `device/+/data`，每个报文按 `deviceId + pointKey` 入库；同时订阅 `device/+/cmd/ack` 更新指令状态。驱动订阅 `device/+/cmd`，按主题中的设备 ID 与报文 `pointKey` 定位点位并执行写入，结果发布到 `device/{deviceId}/cmd/ack`（QoS 1、非 retained）；无 `commandId` 的旧格式指令直接 WARN 丢弃、不执行也不回 ACK。
+
+指令 / ACK 约定：
+
+- **指令报文**：`commandId`（必填，最长 36）、`pointKey`、`value`、`attempt`（>=1）、`issuedAt`、`expiresAt`（毫秒时间戳，必填且 >0）；字段缺失或格式非法的报文 WARN 丢弃。
+- **驱动执行与错误分类**：`command-handler` 单线程有界队列（容量 100）串行执行写入；`now > expiresAt` → `COMMAND_EXPIRED`，点位不存在 → `POINT_NOT_FOUND`，只读 → `POINT_READONLY`，值非法 → `INVALID_VALUE`（以上为永久失败 `retryable=false`）；设备不可达 → `DEVICE_UNREACHABLE`，通道忙 → `CHANNEL_BUSY`，Modbus IO 异常 → `MODBUS_IO_ERROR`（可重试 `retryable=true`）；Modbus 协议异常 → `MODBUS_PROTOCOL_ERROR`、其他异常 → `INTERNAL_ERROR`（永久失败 `retryable=false`）；`errorMessage` 截断至 255 字符。
+- **驱动幂等缓存**：成功及确定性永久失败（`COMMAND_EXPIRED`、`POINT_NOT_FOUND`、`POINT_READONLY`、`INVALID_VALUE`）结果按 `commandId` 缓存（`iot.collector.command-dedup-ttl-ms` 默认 120000ms，上限 4096 条），重复投递命中缓存时按传入 `attempt` 重发 ACK、不再写 Modbus 或重复校验；可重试失败（`DEVICE_UNREACHABLE`、`CHANNEL_BUSY`、`MODBUS_IO_ERROR`）与 `MODBUS_PROTOCOL_ERROR`、`INTERNAL_ERROR` 不缓存，重试会重新执行。
+- **平台 ACK 校验与入队**：`device/{deviceId}/cmd/ack` 必须为合法 JSON，`deviceId` 与主题一致，`commandId` 非空且不超过 36，`status` 为 `SUCCESS/FAILED`，`attempt >= 1`，`timestamp > 0`；`SUCCESS` 强制清空 `errorCode/errorMessage` 且 `retryable=false`，`FAILED` 的 `errorCode` 截断至 64、`errorMessage` 截断至 255；校验不通过的 ACK 直接丢弃。合法 ACK 放入容量 `ack-queue-capacity` 的有界队列，由单线程消费者按状态机条件更新，队列满时丢弃该 ACK 并 10 秒节流输出 WARN。
 
 在线状态相关约定：
 
@@ -515,16 +590,17 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 ## 设计要点
 
 - **削峰填谷**：MQTT 回调只做解析与入队，`ConcurrentLinkedQueue` 缓冲突发数据，`@Scheduled` 定时批量落库，配合 JDBC `rewriteBatchedStatements=true` 降低数据库写入压力。
-- **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令回调共用 `ReentrantLock`，避免读写交错导致响应错乱。
-- **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）。
+- **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令执行线程（`command-handler` 单线程有界队列）共用 `ReentrantLock`，避免读写交错导致响应错乱。
+- **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）；驱动对终态指令结果做进程内短时幂等缓存，抵消 MQTT 重投导致的重复写寄存器。
 - **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
 - **入库质量检查**：MQTT 回调线程只读取不可变内存快照，不逐条查库；设备或点位变更在管理事务提交后触发快照刷新，变更立即生效。质量拒绝与持久化失败严格分离：未知/禁用数据属于契约违规，直接丢弃并计入质量统计；死信仅用于“数据合法但落库失败、可重放”的场景。
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
 - **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
-- **点位级控制**：配置快照携带 `writable`，变更会触发热更新；平台在发布前校验点位被启用且参数有效的采集任务完整覆盖，并按 `dataType / scaleFactor / valueOffset` 同步校验控制值范围与缩放换算，非法值直接返回 `400/409`；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位拒绝执行并记录日志。
+- **点位级控制**：配置快照携带 `writable`，变更会触发热更新；平台在发布前校验点位被启用且参数有效的采集任务完整覆盖，并按 `dataType / scaleFactor / valueOffset` 同步校验控制值范围与缩放换算，非法值直接返回 `400/409`；驱动按点位 `registerAddress` 写入，按 `dataType / byteOrder / scaleFactor / valueOffset` 反向换算，16 位走单寄存器写、32 位走多寄存器写，只读、越界或未覆盖点位返回永久失败 ACK 并记录日志。
+- **指令生命周期**：指令先落库 `device_command`（`SENT`）再发布 MQTT；平台 MQTT 回调只校验并放入有界队列，由单线程消费者按状态机用条件 SQL 原子更新；重试扫描先通过 `WHERE status='SENT' AND attempt=? AND next_retry_at<=?` 条件更新抢占并递增 `attempt`，再重发 MQTT，避免与 ACK 并发时重复重试或覆盖终态；升级 `SENT` 为 `TIMEOUT` 同样使用条件更新；`TIMEOUT` 后到达的 ACK 仍可收敛为实际结果并保留 `timeoutAt`。驱动侧由 `command-handler` 单线程有界队列执行写入，区分永久失败与可重试失败，成功及确定性永久失败结果按 `commandId` 缓存（默认 120s、上限 4096），重复投递直接回 ACK 不再写寄存器。
 - **设备在线检测**：心跳 MQTT 回调只做校验并入有界队列，按设备合并仅保留最新心跳，由单独单线程消费者批量条件更新数据库，避免回调线程同步写库阻塞；更新 SQL 以 `enabled=1`、`offline_at <= 接收时间`、`last_heartbeat_at <= 接收时间` 为条件，配合 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，保证超时扫描、采集器离线、禁用与并发心跳之间不会用旧数据覆盖新状态；设备离线 `offline_at` 使用平台接收时间。
 - **采集器状态与多实例**：`iot.collector.id` 与 MQTT `client-id` 解耦，启动时校验非空且匹配 `^[A-Za-z0-9_-]+$`；同一采集器只允许一个实例，多实例部署时各实例使用独立 `collectorId` 与 `clientId`。采集器 ONLINE 状态与遗嘱使用进程启动时固定的时间戳，避免 retained 消息乱序和僵尸状态；平台在 `collector_status` 表持久化最近接受的状态时间并丢弃更早时间戳的消息。
-- **优雅停机**：驱动按“停止配置刷新 → 停止采集任务并等待 → 停止心跳（等待在途发送）→ 发布 retained `OFFLINE/SHUTDOWN` 并正常断开 MQTT → 关闭 Modbus 连接”的顺序停机；平台侧 MQTT 发布/订阅客户端与设备状态消费线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
+- **优雅停机**：驱动按“停止配置刷新 → 停止采集任务并等待 → 停止心跳（等待在途发送）→ 等待指令处理线程完成在途指令并发布 ACK（最多等待 `shutdown-join-timeout-ms`）→ 发布 retained `OFFLINE/SHUTDOWN` 并正常断开 MQTT → 关闭 Modbus 连接”的顺序停机；平台侧 MQTT 发布/订阅客户端、设备状态与指令 ACK 消费线程统一通过 `@PreDestroy` 释放，避免进程退出时连接悬挂。
 - **认证与权限**：Token 为不透明 UUID 会话而非 JWT，服务端可通过 `user:tokens:{userId}` 反向索引一键注销某用户全部会话；Token 中不保存权限快照，用户权限按需从 `perm:user:{userId}` 缓存读取，缓存未命中才回源数据库（仅启用权限），角色 / 权限 / 用户变更时主动删除受影响缓存，避免权限变更后仍使用旧权限；缺少或无效 Token 返回 `401`，权限不足返回 `403`，Redis 故障返回 `503`，不泄露内部异常。
 - **操作审计**：`@OperateLog` 切面在控制器方法前后采集信息，业务线程只组装 `AuditLogDTO` 并提交给 `ThreadPoolTaskExecutor`（核心 2 / 最大 8 / 队列 200，拒绝策略 CallerRunsPolicy，停机等待任务完成），由独立线程写入 `sys_operate_log`；`logId` 唯一索引保证重试幂等，写入异常只记日志不影响业务结果；请求参数与响应结果超长截断，避免大报文撑爆表。
 - **MapStruct 对象转换**：审计日志 DTO→实体→响应、用户实体→用户响应通过 MapStruct 编译期生成映射实现（`maven-compiler-plugin` 配置 Lombok、lombok-mapstruct-binding、mapstruct-processor 注解处理器），实体不返回密码字段。
@@ -533,7 +609,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 当前版本已支持多设备、多点位与多采集任务，但仍存在以下限制：
 
-- **指令无执行回执**：控制接口返回成功只代表已发布到 MQTT；驱动配置尚未刷新、驱动通道忙或驱动侧最终校验失败时仍只在驱动日志中体现，暂无 ACK、超时重试与执行状态查询；
+- **指令状态与查询范围**：`device_command` 仅保存每条指令的当前状态，不保留每次尝试的历史记录；`TIMEOUT` 后的迟到 ACK 仅允许覆盖一次终态；暂无指令列表、取消或人工重试接口；指令状态查询复用 `control:execute` 权限，未拆分独立查询权限；
+- **指令可靠性边界**：离线设备不做快速失败，仍等待 ACK 超时与最大尝试次数；ACK 队列满时会丢弃 ACK（WARN 节流），对应指令可能进入重试或 `TIMEOUT`；`device_command` 暂无归档清理策略；平台多实例部署时重试扫描依赖条件更新抢占，可能产生无效扫描；驱动幂等缓存仅进程内有效（默认 120s、上限 4096），驱动重启后同一 `commandId` 的重复投递不再去重（仍受平台最大尝试次数与 `expiresAt` 约束）；
 - 安全模块为精简实现：仅有 Redis Token + 注解鉴权与 RBAC（无菜单 / 部门 / 数据权限、无公开注册，用户由管理员创建）；登录暂无验证码、失败次数限制与账号锁定；密码策略仅校验长度与两次输入一致；默认管理员 `admin` / `admin123` 为开发种子数据；生产部署需配合 HTTPS 并立即修改初始密码；
 - 分页目前仅覆盖审计日志查询，设备 / 点位 / 任务与用户 / 角色 / 权限列表仍为全量返回；成功响应未统一包裹，仅错误响应使用 `ApiError`；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
@@ -541,7 +618,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
 - 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
-- 已有控制校验与入库质量单元测试，Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信、控制指令链路等场景的业务集成测试。
+- 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信等场景的业务集成测试。
 
 后续规划：
 
@@ -555,7 +632,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 入库质量检查：拦截未知/禁用设备与点位、主题报文设备号不一致的数据，拒绝数据不进入死信
 - [x] 接口安全：Redis Token 登录会话、`@RequirePerm` 注解鉴权、RBAC 用户 / 角色 / 权限管理、BCrypt 密码存储
 - [x] 操作审计：`@OperateLog` AOP + 异步线程池写入 MySQL，分页查询与 MapStruct 转换
-- [ ] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
+- [x] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
 - [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口

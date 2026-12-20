@@ -7,6 +7,7 @@ import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.lhy.iotplatform.command.CommandAckIngestor;
 import org.lhy.iotplatform.config.MqttProperties;
 import org.lhy.iotplatform.service.DeviceDataService;
 import org.lhy.iotplatform.status.DeviceStatusIngestor;
@@ -24,6 +25,7 @@ public class DataSubscriber implements CommandLineRunner {
 
     private final DeviceDataService deviceDataService;
     private final DeviceStatusIngestor deviceStatusIngestor;
+    private final CommandAckIngestor commandAckIngestor;
     private final MqttProperties mqttProperties;
 
     private MqttClient client;
@@ -89,6 +91,21 @@ public class DataSubscriber implements CommandLineRunner {
             }
         });
         log.info("已订阅 {}", collectorStatusTopic);
+
+        String commandAckTopic = mqttProperties.getCommandAckTopic();
+        client.subscribe(commandAckTopic, mqttProperties.getQos(), (t, message) -> {
+            try {
+                String deviceId = extractCommandAckDeviceId(t);
+                if (deviceId == null) {
+                    log.warn("丢弃无法识别的指令 ACK 主题 topic={}", t);
+                    return;
+                }
+                commandAckIngestor.onAck(deviceId, new String(message.getPayload(), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                log.warn("处理指令 ACK 消息失败 topic={}: {}", t, e.toString());
+            }
+        });
+        log.info("已订阅 {}", commandAckTopic);
     }
 
     static String extractDeviceId(String topic) {
@@ -101,6 +118,10 @@ public class DataSubscriber implements CommandLineRunner {
 
     static String extractCollectorId(String topic) {
         return extractTopicId(topic, "collector/", "/status");
+    }
+
+    static String extractCommandAckDeviceId(String topic) {
+        return extractTopicId(topic, "device/", "/cmd/ack");
     }
 
     private static String extractTopicId(String topic, String prefix, String suffix) {

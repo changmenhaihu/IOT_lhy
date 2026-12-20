@@ -13,5 +13,6 @@ public class MqttProperties {
     private String dataTopic = "device/+/data";
     private String heartbeatTopic = "device/+/heartbeat";
     private String collectorStatusTopic = "collector/+/status";
+    private String commandAckTopic = "device/+/cmd/ack";
     private int qos = 1;
 }

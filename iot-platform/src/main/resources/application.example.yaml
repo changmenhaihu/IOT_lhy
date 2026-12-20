@@ -25,12 +25,18 @@ iot:
     data-topic: device/+/data
     heartbeat-topic: device/+/heartbeat
     collector-status-topic: collector/+/status
+    command-ack-topic: device/+/cmd/ack
     qos: 1
   device-status:
     heartbeat-timeout-ms: 30000
     check-interval-ms: 5000
     queue-capacity: 10000
     batch-size: 200
+  command:
+    ack-timeout-ms: 5000
+    max-attempts: 3
+    scan-interval-ms: 1000
+    ack-queue-capacity: 1000
   ingest:
     batch-size: 100
     flush-interval-ms: 500

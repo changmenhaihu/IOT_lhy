@@ -38,4 +38,15 @@ class DataSubscriberTest {
         assertNull(DataSubscriber.extractCollectorId("device/collector-01/status"));
         assertNull(DataSubscriber.extractCollectorId(null));
     }
+
+    @Test
+    void extractsCommandAckDeviceId() {
+        assertEquals("sim-01", DataSubscriber.extractCommandAckDeviceId("device/sim-01/cmd/ack"));
+        assertEquals("dev-1", DataSubscriber.extractCommandAckDeviceId("device/dev-1/cmd/ack"));
+        assertNull(DataSubscriber.extractCommandAckDeviceId("device//cmd/ack"));
+        assertNull(DataSubscriber.extractCommandAckDeviceId("device/sim-01/extra/cmd/ack"));
+        assertNull(DataSubscriber.extractCommandAckDeviceId("device/sim-01/cmd"));
+        assertNull(DataSubscriber.extractCommandAckDeviceId("collector/sim-01/cmd/ack"));
+        assertNull(DataSubscriber.extractCommandAckDeviceId(null));
+    }
 }

@@ -15,6 +15,7 @@ iot:
     shutdown-join-timeout-ms: 6000
     reconnect-base-backoff-ms: 1000
     reconnect-max-backoff-ms: 30000
+    command-dedup-ttl-ms: 60000
   mqtt:
     broker-url: tcp://127.0.0.1:1883
     client-id: modbus-driver-test

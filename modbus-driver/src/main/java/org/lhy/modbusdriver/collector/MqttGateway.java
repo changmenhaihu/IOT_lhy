@@ -16,14 +16,17 @@ import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import org.lhy.modbusdriver.config.CollectorProperties;
 import org.lhy.modbusdriver.config.MqttProperties;
+import org.lhy.modbusdriver.dto.command.CommandAck;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -33,6 +36,7 @@ import java.util.regex.Pattern;
 public class MqttGateway {
 
     private static final String COMMAND_TOPIC = "device/+/cmd";
+    private static final int COMMAND_QUEUE_CAPACITY = 100;
     private static final long PUBLISH_WARN_INTERVAL_MS = 10000;
     private static final long STATUS_PUBLISH_TIMEOUT_MS = 3000;
     private static final Pattern COLLECTOR_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]+$");
@@ -50,6 +54,7 @@ public class MqttGateway {
     private volatile String collectorStatusTopic;
     private volatile long statusEpochMs;
     private volatile ExecutorService statusExecutor;
+    private volatile ExecutorService commandExecutor;
 
     @PostConstruct
     public void init() {
@@ -100,6 +105,16 @@ public class MqttGateway {
             thread.setDaemon(true);
             return thread;
         });
+        commandExecutor = new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(COMMAND_QUEUE_CAPACITY),
+                r -> {
+                    Thread thread = new Thread(r, "command-handler");
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy()
+        );
 
         MqttConnectOptions options = buildConnectOptions();
         newClient.setCallback(new MqttCallbackExtended() {
@@ -139,6 +154,7 @@ public class MqttGateway {
             publishCollectorStatusSafely(newClient, "ONLINE", "CONNECTED", statusEpochMs);
         } catch (MqttException e) {
             shutdownStatusExecutor();
+            shutdownCommandExecutor();
             throw e;
         }
     }
@@ -207,7 +223,46 @@ public class MqttGateway {
         }
     }
 
+    public void publishCommandAck(CommandAck ack) {
+        ensureInitialized();
+        if (ack == null || ack.deviceId() == null || ack.deviceId().isBlank()) {
+            return;
+        }
+        MqttClient current = client;
+        if (closed || current == null || !current.isConnected()) {
+            long now = System.currentTimeMillis();
+            if (now - lastPublishWarnAt >= PUBLISH_WARN_INTERVAL_MS) {
+                lastPublishWarnAt = now;
+                log.warn("MQTT 未连接，暂不发布控制指令 ACK device={} commandId={}",
+                        ack.deviceId(), ack.commandId());
+            }
+            return;
+        }
+
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("commandId", ack.commandId());
+            payload.put("deviceId", ack.deviceId());
+            payload.put("status", ack.status());
+            payload.put("errorCode", ack.errorCode());
+            payload.put("errorMessage", ack.errorMessage());
+            payload.put("retryable", ack.retryable());
+            payload.put("attempt", ack.attempt());
+            payload.put("collectorId", collectorId);
+            payload.put("timestamp", System.currentTimeMillis());
+            byte[] bytes = objectMapper.writeValueAsBytes(payload);
+            String topic = "device/" + ack.deviceId() + "/cmd/ack";
+            current.publish(topic, bytes, mqttProperties.getQos(), false);
+            log.info("已发布控制指令 ACK topic={} commandId={} status={} attempt={} errorCode={}",
+                    topic, ack.commandId(), ack.status(), ack.attempt(), ack.errorCode());
+        } catch (Exception e) {
+            log.warn("MQTT 控制指令 ACK 发布失败 device={} commandId={}: {}",
+                    ack.deviceId(), ack.commandId(), e.toString());
+        }
+    }
+
     public void close() {
+        shutdownCommandExecutor();
         closed = true;
         shutdownStatusExecutor();
         MqttClient current = client;
@@ -278,6 +333,24 @@ public class MqttGateway {
         }
     }
 
+    private void shutdownCommandExecutor() {
+        ExecutorService executor = commandExecutor;
+        commandExecutor = null;
+        if (executor == null) {
+            return;
+        }
+        executor.shutdown();
+        try {
+            long timeoutMs = Math.max(1L, collectorProperties.getShutdownJoinTimeoutMs());
+            if (!executor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void shutdownStatusExecutor() {
         ExecutorService executor = statusExecutor;
         statusExecutor = null;
@@ -317,12 +390,27 @@ public class MqttGateway {
             log.warn("忽略未知控制主题 {}", topic);
             return;
         }
+        String deviceId = parts[1];
         String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
         log.info("收到控制指令 topic={} payload={}", topic, payload);
+        ExecutorService executor = commandExecutor;
+        if (executor == null) {
+            log.warn("控制指令执行器未就绪，丢弃指令 device={}", deviceId);
+            return;
+        }
         try {
-            commandHandler.handle(parts[1], payload);
-        } catch (Exception e) {
-            log.error("处理控制指令失败 topic={}: {}", topic, e.toString());
+            executor.execute(() -> {
+                if (closed) {
+                    return;
+                }
+                try {
+                    commandHandler.handle(deviceId, payload);
+                } catch (Exception e) {
+                    log.error("处理控制指令失败 topic={}: {}", topic, e.toString());
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            log.warn("控制指令执行队列已满或已关闭，丢弃指令 device={} topic={}", deviceId, topic);
         }
     }
 }
