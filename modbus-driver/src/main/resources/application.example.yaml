@@ -21,3 +21,7 @@ iot:
     broker-url: tcp://localhost:1883
     client-id: modbus-driver-01
     qos: 1
+    # 首次连接重试：容忍 Broker 容器已监听端口但 MQTT 协议栈尚未就绪的启动竞态
+    connect-attempts: 5
+    connect-retry-base-delay-ms: 500
+    connect-retry-max-delay-ms: 5000

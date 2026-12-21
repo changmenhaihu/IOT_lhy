@@ -55,6 +55,14 @@ public class IngestMessageValidator {
             return IngestValidationResult.rejected(IngestRejectionReason.DEVICE_MISMATCH,
                     topicDeviceId, deviceId, pointKey, metricValue);
         }
+        if (metricValue == null) {
+            return IngestValidationResult.rejected(IngestRejectionReason.VALUE_MISSING,
+                    topicDeviceId, deviceId, pointKey, null);
+        }
+        if (!Double.isFinite(metricValue)) {
+            return IngestValidationResult.rejected(IngestRejectionReason.VALUE_NOT_FINITE,
+                    topicDeviceId, deviceId, pointKey, metricValue);
+        }
 
         Optional<IngestRejectionReason> rejection = deviceRegistry.check(deviceId, pointKey);
         if (rejection.isPresent()) {

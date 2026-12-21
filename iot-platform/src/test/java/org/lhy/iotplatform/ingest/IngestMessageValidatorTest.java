@@ -105,6 +105,69 @@ class IngestMessageValidatorTest {
     }
 
     @Test
+    void rejectsMissingOrNullValueBeforeRegistryLookup() {
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult missing = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\"}");
+        assertFalse(missing.accepted());
+        assertEquals(IngestRejectionReason.VALUE_MISSING, missing.reason());
+        assertNull(missing.metricValue());
+
+        IngestValidationResult explicitNull = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":null}");
+        assertFalse(explicitNull.accepted());
+        assertEquals(IngestRejectionReason.VALUE_MISSING, explicitNull.reason());
+        assertNull(explicitNull.metricValue());
+
+        verifyNoInteractions(deviceRegistry);
+    }
+
+    @Test
+    void rejectsNonFiniteValueBeforeRegistryLookup() {
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult positive = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":1e999}");
+        assertFalse(positive.accepted());
+        assertEquals(IngestRejectionReason.VALUE_NOT_FINITE, positive.reason());
+        assertTrue(Double.isInfinite(positive.metricValue()));
+
+        IngestValidationResult negative = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":-1e999}");
+        assertFalse(negative.accepted());
+        assertEquals(IngestRejectionReason.VALUE_NOT_FINITE, negative.reason());
+        assertTrue(Double.isInfinite(negative.metricValue()));
+
+        verifyNoInteractions(deviceRegistry);
+    }
+
+    @Test
+    void nanLiteralIsRejectedAsInvalidJson() {
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult result = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":NaN}");
+        assertFalse(result.accepted());
+        assertEquals(IngestRejectionReason.INVALID_JSON, result.reason());
+
+        verifyNoInteractions(deviceRegistry);
+    }
+
+    @Test
+    void acceptsZeroValueAsValid() {
+        when(deviceRegistry.check("sim-01", "value")).thenReturn(Optional.empty());
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult result = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":0}");
+
+        assertTrue(result.accepted());
+        assertEquals(0.0, result.metricValue());
+        assertEquals(0.0, result.data().getMetricValue());
+    }
+
+    @Test
     void forwardsRegistryRejectionsWithMetadata() {
         when(deviceRegistry.check("sim-01", "nope"))
                 .thenReturn(Optional.of(IngestRejectionReason.UNKNOWN_POINT));

@@ -94,6 +94,42 @@ public class MqttGateway {
     public void connect() throws MqttException {
         ensureInitialized();
         closed = false;
+
+        int maxAttempts = Math.max(1, mqttProperties.getConnectAttempts());
+        long baseDelayMs = Math.max(0L, mqttProperties.getConnectRetryBaseDelayMs());
+        long maxDelayMs = Math.max(baseDelayMs, mqttProperties.getConnectRetryMaxDelayMs());
+
+        MqttException lastFailure = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (closed) {
+                break;
+            }
+            try {
+                connectOnce();
+                if (attempt > 1) {
+                    log.info("MQTT 首次连接重试成功 broker={} collectorId={} attempt={}/{}",
+                            mqttProperties.getBrokerUrl(), collectorId, attempt, maxAttempts);
+                }
+                return;
+            } catch (MqttException e) {
+                lastFailure = e;
+                if (closed || attempt >= maxAttempts) {
+                    break;
+                }
+                long delayMs = retryDelayMs(baseDelayMs, maxDelayMs, attempt);
+                log.warn("MQTT 首次连接失败，准备重试 {}/{}：broker={} delay={}ms reason={}",
+                        attempt, maxAttempts, mqttProperties.getBrokerUrl(), delayMs, e.getMessage());
+                if (!sleepBeforeRetry(delayMs)) {
+                    break;
+                }
+            }
+        }
+        if (lastFailure != null) {
+            throw lastFailure;
+        }
+    }
+
+    void connectOnce() throws MqttException {
         MqttClient newClient = new MqttClient(
                 mqttProperties.getBrokerUrl(),
                 mqttProperties.getClientId(),
@@ -155,7 +191,41 @@ public class MqttGateway {
         } catch (MqttException e) {
             shutdownStatusExecutor();
             shutdownCommandExecutor();
+            closeClientQuietly(newClient);
+            if (client == newClient) {
+                client = null;
+            }
             throw e;
+        }
+    }
+
+    private void closeClientQuietly(MqttClient target) {
+        try {
+            target.close();
+        } catch (Exception e) {
+            log.debug("关闭失败的 MQTT 客户端时忽略异常: {}", e.toString());
+        }
+    }
+
+    long retryDelayMs(long baseDelayMs, long maxDelayMs, int failedAttempt) {
+        long delay = baseDelayMs;
+        for (int i = 1; i < failedAttempt && delay < maxDelayMs; i++) {
+            delay = Math.min(maxDelayMs, delay * 2);
+        }
+        return delay;
+    }
+
+    private boolean sleepBeforeRetry(long delayMs) {
+        if (delayMs <= 0) {
+            return true;
+        }
+        try {
+            Thread.sleep(delayMs);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("MQTT 连接重试等待被中断，停止重试");
+            return false;
         }
     }
 

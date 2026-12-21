@@ -20,3 +20,7 @@ iot:
     broker-url: tcp://127.0.0.1:1883
     client-id: modbus-driver-test
     qos: 1
+    # 首次连接重试：容忍 Testcontainers 中 EMQX 容器已监听 1883 但 MQTT 协议栈尚未就绪的启动竞态
+    connect-attempts: 5
+    connect-retry-base-delay-ms: 500
+    connect-retry-max-delay-ms: 5000

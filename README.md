@@ -70,7 +70,7 @@ flowchart LR
 - 操作审计：`@OperateLog` AOP 采集操作人、模块、动作、请求参数、响应结果、耗时与异常信息，经有界异步线程池写入 `sys_operate_log`（失败操作同样记录），支持分页筛选查询
 - 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
 - 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
-- 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用，未知或禁用设备/点位的数据在入队前丢弃并计数，不进入死信
+- 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用、`value` 非空且为有限数，未知/禁用设备点位或数值非法的数据在入队前丢弃并计数，不进入死信
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
 - 半双工通道保护：`ReentrantLock` 保证采集与写入串行执行
 
@@ -296,6 +296,17 @@ iot:
 iot:
   collector:
     command-dedup-ttl-ms: 120000  # 同一 commandId 终态结果缓存时间
+```
+
+MQTT 首次连接重试相关配置（已有本地 `application.yaml` 未配置时均使用默认值，不写也可正常启动）：
+
+```yaml
+# modbus-driver：首次连接重试（容忍 Broker 容器端口已监听但 MQTT 协议栈尚未就绪的启动竞态）
+iot:
+  mqtt:
+    connect-attempts: 5             # 首次连接最大尝试次数（含首次），至少为 1
+    connect-retry-base-delay-ms: 500  # 重试基础退避时间
+    connect-retry-max-delay-ms: 5000  # 重试退避上限（指数退避 base→2×→4×… 封顶）
 ```
 
 > 多实例部署说明：同一采集器只能运行一个实例；本地同时启动多个驱动实例时，每个实例必须配置不同的 `iot.collector.id` 与 `iot.mqtt.client-id`，否则 MQTT 会互相踢下线，心跳与遗嘱状态随之混乱。`iot.collector.id` 决定采集器状态主题 `collector/{collectorId}/status` 与设备心跳中的 `collectorId`，`iot.mqtt.client-id` 只是 MQTT 连接标识。
@@ -607,6 +618,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - **削峰填谷**：MQTT 回调只做解析与入队，`ConcurrentLinkedQueue` 缓冲突发数据，`@Scheduled` 定时批量落库，配合 JDBC `rewriteBatchedStatements=true` 降低数据库写入压力。
 - **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令执行线程（`command-handler` 单线程有界队列）共用 `ReentrantLock`，避免读写交错导致响应错乱。
 - **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）；驱动对终态指令结果做进程内短时幂等缓存，抵消 MQTT 重投导致的重复写寄存器。
+- **首次连接重试**：驱动启动时若 Broker 刚监听端口但 MQTT 协议栈尚未就绪（典型如 Testcontainers/Compose 中 EMQX 容器已 `started` 但握手失败报 `Connection lost / EOFException`），首次连接按指数退避重试（默认 5 次、500ms→5s 封顶）而非立即失败；每次重试重建客户端与线程池以隔离半连接状态，成功路径仅订阅与发布一次状态；重试耗尽后抛出最后一次异常，交由 Spring 上下文启动失败处理。该机制只作用于首次连接，建连成功后的断线仍由 Paho `automaticReconnect` 处理。
 - **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
 - **入库质量检查**：MQTT 回调线程只读取不可变内存快照，不逐条查库；设备或点位变更在管理事务提交后触发快照刷新，变更立即生效。质量拒绝与持久化失败严格分离：未知/禁用数据属于契约违规，直接丢弃并计入质量统计；死信仅用于“数据合法但落库失败、可重放”的场景。
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
@@ -632,7 +644,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
-- 入库质量仅校验设备/点位存在性与启用状态，未校验 `value` 缺失、非有限数（`NaN/Infinity`）或数值合理性；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
+- 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
 - 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信等场景的业务集成测试。
 
 后续规划：
