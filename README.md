@@ -189,7 +189,7 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 
 - `sql/schema.sql`：建库与 `device_data` 表；
 - `sql/02_device_task.sql`：设备、点位、采集任务表与 `sim-01` 示例数据；
-- `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`；
+- `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`；`sql/06_contract.sql` 在其上新增第 30 项权限 `command:query` 并补授 admin/operator（幂等，可重复执行）；
 - `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表；
 - `sql/05_command.sql`：创建 `device_command` 控制指令生命周期表（`command_id` 唯一、状态、尝试次数、重试/过期时间、迟到 ACK 标记、错误信息等）及 `idx_device_command_retry`、`idx_device_command_device_created` 索引。
 
@@ -378,6 +378,21 @@ mvn test
 
 认证方式：除白名单 `POST /api/auth/login` 与 `GET /api/collector/config` 外，所有接口需携带请求头 `Authorization: Bearer <token>`（也兼容直接传 token）。未携带或 Token 失效返回 `401`，权限不足返回 `403`，Redis 不可用返回 `503`，响应体仍为 `ApiError`。Token 为随机不透明字符串，服务端在 Redis 中保存会话（`token:{token}`），滑动续期 7200s；登出、修改密码、禁用或删除用户时对应 Token 立即失效。
 
+### API 文档（OpenAPI 3 / Swagger UI）
+
+平台集成 springdoc-openapi 2.6.0（对应 Spring Boot 3.3），启动后可在浏览器查看接口契约并直接调试：
+
+- Swagger UI：`http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON：`http://localhost:8080/v3/api-docs`
+
+文档端点为白名单，仅需 `GET` 即可访问，无需 Token；文档内已声明全局 `bearerAuth`（Bearer Token），调试写接口时点击 Authorize 填入 `POST /api/auth/login` 返回的 token 即可。每个接口按 `@RequirePerm` 标注所需权限，错误响应结构见 `ApiError`。
+
+### 统一响应与分页契约
+
+所有业务接口的成功响应统一包裹为 `ApiResponse{code,message,data,timestamp}`，其中 `code=0` 表示成功、`data` 为业务正文、`timestamp` 为 ISO-8601 UTC 时间；错误响应为 `ApiError{code,status,error,message,path,timestamp}`（`code` 非 0，通常等于 HTTP 状态码）。调用方可用 `code` 是否为 0 快速分流。以下端点保持原始结构、不参与包裹：驱动拉取的 `GET /api/collector/config`（采集器按 `CollectorConfigResponse` 直接解析）、OpenAPI 文档端点、无响应体的 `204` 接口。
+
+列表接口（设备 / 点位 / 任务 / 用户 / 角色 / 权限 / 审计日志）统一分页：接受 `page`（默认 1）、`size`（默认 20，最大 100）查询参数，返回 `PageResult{records,total,page,size}`（包裹后位于 `data` 内）。分页参数在 `PageRequest` 中做边界收敛（page≥1、1≤size≤100），过滤与排序下推到 SQL。内部控制逻辑（如指令覆盖校验、采集器配置快照）仍使用全量查询方法，不受分页参数影响。
+
 ### 认证与账号
 
 | 方法 | 路径 | 说明 |
@@ -424,17 +439,17 @@ mvn test
 | `GET /api/devices/{deviceId}/tasks`；`POST` / `PUT` / `DELETE` 任务 | `task:view`；`task:add`、`task:update`、`task:delete`（写操作记录审计） |
 | `GET /api/devices/{deviceId}/data` | `data:view` |
 | `POST /api/devices/{deviceId}/points/{pointKey}/control` | `control:execute`（记录审计） |
-| `GET /api/commands/{commandId}` | `control:execute` |
+| `GET /api/commands/{commandId}` | `command:query` |
 | `GET /api/audit/logs` | `log:view` |
 | `GET /api/collector/config`、`POST /api/auth/login` | 白名单，无需 Token |
 
-内置角色：`admin`（超级管理员）拥有全部 29 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态，不能执行任何增删改与安全、审计查询。
+内置角色：`admin`（超级管理员）拥有全部 30 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`、`command:query`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态（下发与查询权限已拆分），不能执行任何增删改与安全、审计查询。
 
 ### 设备管理
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/devices` | 设备列表 |
+| GET | `/api/devices?page=1&size=20` | 设备列表，分页返回 `PageResult<Device>`（`size` 最大 100） |
 | POST | `/api/devices` | 新建设备，返回 `201` |
 | GET | `/api/devices/{deviceId}` | 查询单个设备 |
 | PUT | `/api/devices/{deviceId}` | 更新设备，`deviceId` 不可修改 |
@@ -467,7 +482,7 @@ mvn test
 | GET | `/api/collector/config` | - | 驱动拉取的配置快照 |
 | GET | `/api/devices/{deviceId}/data` | `pointKey`：点位标识（可选）；`from`、`to`：ISO-8601 时间（可选）；`limit`：默认 100，最大 500 | 按接收时间倒序返回历史数据，可按点位过滤 |
 | POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用、`writable=true`、点位被启用任务覆盖及控制值范围/缩放换算后，落库 `device_command`（`SENT`）并向 `device/{deviceId}/cmd` 发布带 `commandId/attempt/issuedAt/expiresAt` 的指令，返回 `202 Accepted` |
-| GET | `/api/commands/{commandId}` | - | 需 `control:execute` 权限；查询指令当前状态、尝试次数、错误信息、`lateAck` 与各时间戳 |
+| GET | `/api/commands/{commandId}` | - | 需 `command:query` 权限；查询指令当前状态、尝试次数、错误信息、`lateAck` 与各时间戳 |
 
 请求字段约定：
 
@@ -609,10 +624,10 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 当前版本已支持多设备、多点位与多采集任务，但仍存在以下限制：
 
-- **指令状态与查询范围**：`device_command` 仅保存每条指令的当前状态，不保留每次尝试的历史记录；`TIMEOUT` 后的迟到 ACK 仅允许覆盖一次终态；暂无指令列表、取消或人工重试接口；指令状态查询复用 `control:execute` 权限，未拆分独立查询权限；
+- **指令状态与查询范围**：`device_command` 仅保存每条指令的当前状态，不保留每次尝试的历史记录；`TIMEOUT` 后的迟到 ACK 仅允许覆盖一次终态；暂无指令列表、取消或人工重试接口；指令状态查询已拆分为独立权限 `command:query`（与下发 `control:execute` 分离）；
 - **指令可靠性边界**：离线设备不做快速失败，仍等待 ACK 超时与最大尝试次数；ACK 队列满时会丢弃 ACK（WARN 节流），对应指令可能进入重试或 `TIMEOUT`；`device_command` 暂无归档清理策略；平台多实例部署时重试扫描依赖条件更新抢占，可能产生无效扫描；驱动幂等缓存仅进程内有效（默认 120s、上限 4096），驱动重启后同一 `commandId` 的重复投递不再去重（仍受平台最大尝试次数与 `expiresAt` 约束）；
 - 安全模块为精简实现：仅有 Redis Token + 注解鉴权与 RBAC（无菜单 / 部门 / 数据权限、无公开注册，用户由管理员创建）；登录暂无验证码、失败次数限制与账号锁定；密码策略仅校验长度与两次输入一致；默认管理员 `admin` / `admin123` 为开发种子数据；生产部署需配合 HTTPS 并立即修改初始密码；
-- 分页目前仅覆盖审计日志查询，设备 / 点位 / 任务与用户 / 角色 / 权限列表仍为全量返回；成功响应未统一包裹，仅错误响应使用 `ApiError`；
+- 分页已覆盖设备 / 点位 / 任务 / 用户 / 角色 / 权限 / 审计日志全部列表接口（统一 `PageResult`），但仅支持 page/size，暂不支持按名称 / 状态等条件筛选；成功响应统一包裹为 `ApiResponse`、错误响应为 `ApiError`（驱动配置与文档端点除外）；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
 - 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
@@ -636,7 +651,9 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口
-- [ ] OpenAPI 接口文档、JWT 无状态鉴权（当前为 Redis Token 会话）
+- [x] OpenAPI 3 接口文档（springdoc + Swagger UI，白名单可达）
+- [x] API 契约冻结：统一成功响应 `ApiResponse` + 错误体 `ApiError`、全列表接口分页 `PageResult`、指令查询权限 `command:query` 拆分
+- [ ] JWT 无状态鉴权（当前为 Redis Token 会话，可即时吊销，暂不替换）
 - [x] Testcontainers 测试基础设施：MySQL / EMQX / Redis 容器化、测试配置隔离
 - [x] GitHub Actions CI：push / PR 自动运行两模块测试
 - [ ] 完整业务集成测试

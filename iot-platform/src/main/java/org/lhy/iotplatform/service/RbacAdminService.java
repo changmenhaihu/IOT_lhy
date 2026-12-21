@@ -1,5 +1,7 @@
 package org.lhy.iotplatform.service;
 
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.dto.security.PermissionRequest;
 import org.lhy.iotplatform.dto.security.RoleRequest;
 import org.lhy.iotplatform.dto.security.UserCreateRequest;
@@ -14,6 +16,8 @@ public interface RbacAdminService {
 
     List<UserResponse> listUsers();
 
+    PageResult<UserResponse> pageUsers(PageRequest request);
+
     UserResponse createUser(UserCreateRequest request);
 
     UserResponse updateUser(Long userId, UserUpdateRequest request);
@@ -24,6 +28,8 @@ public interface RbacAdminService {
 
     List<SysRole> listRoles();
 
+    PageResult<SysRole> pageRoles(PageRequest request);
+
     SysRole createRole(RoleRequest request);
 
     SysRole updateRole(Long roleId, RoleRequest request);
@@ -33,6 +39,8 @@ public interface RbacAdminService {
     void assignPermissions(Long roleId, List<Long> permIds);
 
     List<SysPermission> listPermissions();
+
+    PageResult<SysPermission> pagePermissions(PageRequest request);
 
     SysPermission createPermission(PermissionRequest request);
 

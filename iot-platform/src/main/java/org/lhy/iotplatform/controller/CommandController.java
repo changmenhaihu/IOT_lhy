@@ -17,7 +17,7 @@ public class CommandController {
     private final DeviceCommandService deviceCommandService;
 
     @GetMapping("/{commandId}")
-    @RequirePerm("control:execute")
+    @RequirePerm("command:query")
     public CommandStatusResponse getCommand(@PathVariable String commandId) {
         return deviceCommandService.getCommand(commandId);
     }

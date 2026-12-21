@@ -115,7 +115,12 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
                     .andReturn());
             List<String> perms = textList(me.get("permList"));
             assertThat(perms).containsExactlyInAnyOrder(
-                    "device:view", "point:view", "task:view", "data:view", "control:execute");
+                    "device:view", "point:view", "task:view", "data:view", "control:execute", "command:query");
+
+            // command:query 已拆分：operator 可查询指令（不存在的指令返回 404 而非 403）
+            mockMvc.perform(get("/api/commands/{commandId}", UUID.randomUUID().toString())
+                            .header("Authorization", "Bearer " + operatorToken))
+                    .andExpect(status().isNotFound());
 
             MvcResult forbiddenDelete = mockMvc.perform(delete("/api/devices/sim-01")
                             .header("Authorization", "Bearer " + operatorToken))
@@ -409,7 +414,7 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
         JsonNode roles = body(mockMvc.perform(get("/api/roles")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andReturn());
+                .andReturn()).get("records");
         for (JsonNode role : roles) {
             if (roleKey.equals(role.get("roleKey").asText())) {
                 return role.get("id").asLong();
@@ -422,7 +427,7 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
         JsonNode permissions = body(mockMvc.perform(get("/api/permissions")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andReturn());
+                .andReturn()).get("records");
         for (JsonNode permission : permissions) {
             if (permKey.equals(permission.get("permKey").asText())) {
                 return permission.get("id").asLong();
@@ -457,7 +462,12 @@ class SecurityIntegrationTest extends AbstractIntegrationTest {
     }
 
     private JsonNode body(MvcResult result) throws Exception {
-        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        // 统一成功响应信封 {code,message,data,timestamp}：解包 data 供断言使用；错误体 ApiError 原样返回
+        if (root.isObject() && root.path("code").asInt(-1) == 0 && root.has("data")) {
+            return root.get("data");
+        }
+        return root;
     }
 
     private List<String> textList(JsonNode arrayNode) {

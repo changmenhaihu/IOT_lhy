@@ -6,6 +6,8 @@ import org.lhy.iotplatform.annotation.OperateLog;
 import org.lhy.iotplatform.annotation.RequirePerm;
 import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.security.AssignPermissionsRequest;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.dto.security.RoleRequest;
 import org.lhy.iotplatform.entity.SysRole;
 import org.lhy.iotplatform.service.RbacAdminService;
@@ -17,10 +19,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/roles")
@@ -31,8 +32,9 @@ public class RoleController {
 
     @GetMapping
     @RequirePerm("role:view")
-    public List<SysRole> list() {
-        return rbacAdminService.listRoles();
+    public PageResult<SysRole> list(@RequestParam(defaultValue = "1") long page,
+                                    @RequestParam(defaultValue = "20") long size) {
+        return rbacAdminService.pageRoles(PageRequest.of(page, size));
     }
 
     @PostMapping

@@ -1,12 +1,15 @@
 package org.lhy.iotplatform.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.lhy.iotplatform.dto.management.CollectionTaskRequest;
 import org.lhy.iotplatform.dto.management.DeviceCreateRequest;
 import org.lhy.iotplatform.dto.management.DevicePointCreateRequest;
 import org.lhy.iotplatform.dto.management.DevicePointUpdateRequest;
 import org.lhy.iotplatform.dto.management.DeviceUpdateRequest;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.CollectionTask;
 import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.entity.DevicePoint;
@@ -53,6 +56,14 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     public List<Device> listDevices() {
         return deviceMapper.selectList(new LambdaQueryWrapper<Device>()
                 .orderByAsc(Device::getDeviceId));
+    }
+
+    @Override
+    public PageResult<Device> pageDevices(PageRequest request) {
+        Page<Device> page = deviceMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<Device>().orderByAsc(Device::getDeviceId));
+        return new PageResult<>(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Override
@@ -150,6 +161,18 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     }
 
     @Override
+    public PageResult<DevicePoint> pagePoints(String deviceId, PageRequest request) {
+        requireDevice(deviceId);
+        Page<DevicePoint> page = devicePointMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<DevicePoint>()
+                        .eq(DevicePoint::getDeviceId, deviceId)
+                        .orderByAsc(DevicePoint::getRegisterAddress)
+                        .orderByAsc(DevicePoint::getPointKey));
+        return new PageResult<>(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize());
+    }
+
+    @Override
     public DevicePoint getPoint(String deviceId, String pointKey) {
         requireDevice(deviceId);
         return requirePoint(deviceId, pointKey);
@@ -213,6 +236,17 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
         return collectionTaskMapper.selectList(new LambdaQueryWrapper<CollectionTask>()
                 .eq(CollectionTask::getDeviceId, deviceId)
                 .orderByAsc(CollectionTask::getId));
+    }
+
+    @Override
+    public PageResult<CollectionTask> pageTasks(String deviceId, PageRequest request) {
+        requireDevice(deviceId);
+        Page<CollectionTask> page = collectionTaskMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<CollectionTask>()
+                        .eq(CollectionTask::getDeviceId, deviceId)
+                        .orderByAsc(CollectionTask::getId));
+        return new PageResult<>(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Override

@@ -6,6 +6,8 @@ import org.lhy.iotplatform.annotation.OperateLog;
 import org.lhy.iotplatform.annotation.RequirePerm;
 import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.management.CollectionTaskRequest;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.CollectionTask;
 import org.lhy.iotplatform.service.DeviceManagementService;
 import org.springframework.http.HttpStatus;
@@ -16,10 +18,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/devices/{deviceId}/tasks")
@@ -30,8 +31,10 @@ public class CollectionTaskController {
 
     @GetMapping
     @RequirePerm("task:view")
-    public List<CollectionTask> list(@PathVariable String deviceId) {
-        return deviceManagementService.listTasks(deviceId);
+    public PageResult<CollectionTask> list(@PathVariable String deviceId,
+                                           @RequestParam(defaultValue = "1") long page,
+                                           @RequestParam(defaultValue = "20") long size) {
+        return deviceManagementService.pageTasks(deviceId, PageRequest.of(page, size));
     }
 
     @PostMapping

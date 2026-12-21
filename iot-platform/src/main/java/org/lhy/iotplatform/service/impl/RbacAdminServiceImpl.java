@@ -1,8 +1,11 @@
 package org.lhy.iotplatform.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.lhy.iotplatform.convert.UserConvert;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.dto.security.PermissionRequest;
 import org.lhy.iotplatform.dto.security.RoleRequest;
 import org.lhy.iotplatform.dto.security.UserCreateRequest;
@@ -58,6 +61,30 @@ public class RbacAdminServiceImpl implements RbacAdminService {
                 .map(user -> userConvert.toResponse(user,
                         rolesByUser.getOrDefault(user.getId(), List.of())))
                 .toList();
+    }
+
+    @Override
+    public PageResult<UserResponse> pageUsers(PageRequest request) {
+        Page<SysUser> page = sysUserMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<SysUser>().orderByAsc(SysUser::getId));
+        List<SysUser> users = page.getRecords();
+        Map<Long, List<Long>> rolesByUser;
+        if (users.isEmpty()) {
+            rolesByUser = Map.of();
+        } else {
+            List<Long> userIds = users.stream().map(SysUser::getId).toList();
+            rolesByUser = sysUserRoleMapper.selectList(
+                            new LambdaQueryWrapper<SysUserRole>().in(SysUserRole::getUserId, userIds))
+                    .stream()
+                    .collect(Collectors.groupingBy(SysUserRole::getUserId,
+                            Collectors.mapping(SysUserRole::getRoleId, Collectors.toList())));
+        }
+        List<UserResponse> records = users.stream()
+                .map(user -> userConvert.toResponse(user,
+                        rolesByUser.getOrDefault(user.getId(), List.of())))
+                .toList();
+        return new PageResult<>(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Override
@@ -137,6 +164,14 @@ public class RbacAdminServiceImpl implements RbacAdminService {
     @Override
     public List<SysRole> listRoles() {
         return sysRoleMapper.selectList(new LambdaQueryWrapper<SysRole>().orderByAsc(SysRole::getId));
+    }
+
+    @Override
+    public PageResult<SysRole> pageRoles(PageRequest request) {
+        Page<SysRole> page = sysRoleMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<SysRole>().orderByAsc(SysRole::getId));
+        return new PageResult<>(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Override
@@ -224,6 +259,14 @@ public class RbacAdminServiceImpl implements RbacAdminService {
     public List<SysPermission> listPermissions() {
         return sysPermissionMapper.selectList(
                 new LambdaQueryWrapper<SysPermission>().orderByAsc(SysPermission::getId));
+    }
+
+    @Override
+    public PageResult<SysPermission> pagePermissions(PageRequest request) {
+        Page<SysPermission> page = sysPermissionMapper.selectPage(
+                new Page<>(request.page(), request.size()),
+                new LambdaQueryWrapper<SysPermission>().orderByAsc(SysPermission::getId));
+        return new PageResult<>(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize());
     }
 
     @Override

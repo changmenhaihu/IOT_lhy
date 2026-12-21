@@ -7,6 +7,8 @@ import org.lhy.iotplatform.annotation.RequirePerm;
 import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.management.DeviceCreateRequest;
 import org.lhy.iotplatform.dto.management.DeviceUpdateRequest;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.service.DeviceManagementService;
 import org.springframework.http.HttpStatus;
@@ -21,8 +23,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-
 @RestController
 @RequestMapping("/api/devices")
 @RequiredArgsConstructor
@@ -32,8 +32,9 @@ public class DeviceController {
 
     @GetMapping
     @RequirePerm("device:view")
-    public List<Device> list() {
-        return deviceManagementService.listDevices();
+    public PageResult<Device> list(@RequestParam(defaultValue = "1") long page,
+                                   @RequestParam(defaultValue = "20") long size) {
+        return deviceManagementService.pageDevices(PageRequest.of(page, size));
     }
 
     @GetMapping("/{deviceId}")

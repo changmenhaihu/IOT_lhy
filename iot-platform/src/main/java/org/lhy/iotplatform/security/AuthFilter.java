@@ -29,6 +29,12 @@ public class AuthFilter implements Filter {
     private static final String COLLECTOR_CONFIG_PATH = "/api/collector/config";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String AUTHORIZATION_HEADER = "Authorization";
+    private static final String[] DOC_PATH_PREFIXES = {
+            "/v3/api-docs",
+            "/swagger-ui",
+            "/swagger-ui.html",
+            "/webjars/swagger-ui"
+    };
 
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
@@ -78,7 +84,18 @@ public class AuthFilter implements Filter {
         if (LOGIN_PATH.equals(path) && HttpMethod.POST.matches(method)) {
             return true;
         }
-        return COLLECTOR_CONFIG_PATH.equals(path) && HttpMethod.GET.matches(method);
+        if (COLLECTOR_CONFIG_PATH.equals(path) && HttpMethod.GET.matches(method)) {
+            return true;
+        }
+        // OpenAPI 文档与 Swagger UI 静态资源：仅 GET 放行，便于查看接口契约
+        if (HttpMethod.GET.matches(method)) {
+            for (String prefix : DOC_PATH_PREFIXES) {
+                if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private String extractToken(String authorization) {

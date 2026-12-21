@@ -7,6 +7,8 @@ import org.lhy.iotplatform.annotation.RequirePerm;
 import org.lhy.iotplatform.audit.AuditModule;
 import org.lhy.iotplatform.dto.management.DevicePointCreateRequest;
 import org.lhy.iotplatform.dto.management.DevicePointUpdateRequest;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.DevicePoint;
 import org.lhy.iotplatform.service.DeviceManagementService;
 import org.springframework.http.HttpStatus;
@@ -17,10 +19,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/devices/{deviceId}/points")
@@ -31,8 +32,10 @@ public class DevicePointController {
 
     @GetMapping
     @RequirePerm("point:view")
-    public List<DevicePoint> list(@PathVariable String deviceId) {
-        return deviceManagementService.listPoints(deviceId);
+    public PageResult<DevicePoint> list(@PathVariable String deviceId,
+                                        @RequestParam(defaultValue = "1") long page,
+                                        @RequestParam(defaultValue = "20") long size) {
+        return deviceManagementService.pagePoints(deviceId, PageRequest.of(page, size));
     }
 
     @PostMapping

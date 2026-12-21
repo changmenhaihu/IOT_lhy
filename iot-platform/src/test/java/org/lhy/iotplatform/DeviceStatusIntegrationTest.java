@@ -126,7 +126,9 @@ class DeviceStatusIntegrationTest extends AbstractIntegrationTest {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode body = objectMapper.readTree(apiResult.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode envelope = objectMapper.readTree(apiResult.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode body = envelope.path("code").asInt(-1) == 0 && envelope.has("data")
+                ? envelope.get("data") : envelope;
         assertThat(body.get("online").asBoolean()).isTrue();
         assertThat(body.get("reachable").asBoolean()).isTrue();
         assertThat(body.get("collectorId").asText()).isEqualTo(collectorId);
@@ -416,7 +418,9 @@ class DeviceStatusIntegrationTest extends AbstractIntegrationTest {
                                 Map.of("username", username, "password", password))))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode response = objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode envelope = objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode response = envelope.path("code").asInt(-1) == 0 && envelope.has("data")
+                ? envelope.get("data") : envelope;
         return response.get("token").asText();
     }
 

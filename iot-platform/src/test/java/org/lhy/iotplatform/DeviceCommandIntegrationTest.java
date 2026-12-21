@@ -506,7 +506,7 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
         JsonNode roles = body(mockMvc.perform(get("/api/roles")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andReturn());
+                .andReturn()).get("records");
         for (JsonNode role : roles) {
             if (roleKey.equals(role.get("roleKey").asText())) {
                 return role.get("id").asLong();
@@ -520,7 +520,12 @@ class DeviceCommandIntegrationTest extends AbstractIntegrationTest {
     }
 
     private JsonNode body(MvcResult result) throws Exception {
-        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        // 统一成功响应信封 {code,message,data,timestamp}：解包 data 供断言使用；错误体 ApiError（code 非 0）原样返回
+        if (root.isObject() && root.path("code").asInt(-1) == 0 && root.has("data")) {
+            return root.get("data");
+        }
+        return root;
     }
 
     private LocalDateTime nowZoned() {
