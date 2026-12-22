@@ -118,6 +118,55 @@ class MqttGatewayIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void publishesDataPayloadWithEventTime() throws Exception {
+        String brokerUrl = environment.getProperty("iot.mqtt.broker-url");
+        String suffix = shortId();
+        String collectorId = "gw-data-it-" + suffix;
+        String deviceId = "gw-data-dev-" + suffix;
+        long collectedAtMs = 1_700_000_000_123L;
+
+        MqttProperties mqttProperties = new MqttProperties();
+        mqttProperties.setBrokerUrl(brokerUrl);
+        mqttProperties.setClientId("gw-data-it-client-" + suffix);
+        mqttProperties.setQos(1);
+        CollectorProperties collectorProperties = new CollectorProperties();
+        collectorProperties.setId(collectorId);
+
+        MqttGateway gateway = new MqttGateway(mqttProperties, collectorProperties, objectMapper);
+        gateway.init();
+
+        BlockingQueue<String> dataMessages = new LinkedBlockingQueue<>();
+        MqttClient observer = new MqttClient(brokerUrl, "gw-data-it-obs-" + suffix, new MemoryPersistence());
+        MqttConnectOptions observerOptions = new MqttConnectOptions();
+        observerOptions.setCleanSession(true);
+        try {
+            observer.connect(observerOptions);
+            observer.subscribe("device/" + deviceId + "/data", 1,
+                    (topic, message) -> dataMessages.offer(
+                            new String(message.getPayload(), StandardCharsets.UTF_8)));
+            gateway.connect();
+
+            gateway.publishData(deviceId, "value", 42.5, collectedAtMs);
+            JsonNode data = awaitJson(dataMessages);
+            assertThat(data.get("deviceId").asText()).isEqualTo(deviceId);
+            assertThat(data.get("pointKey").asText()).isEqualTo("value");
+            assertThat(data.get("value").asDouble()).isEqualTo(42.5);
+            assertThat(data.get("eventTime").asText())
+                    .isEqualTo(java.time.Instant.ofEpochMilli(collectedAtMs).toString());
+        } finally {
+            gateway.close();
+            try {
+                if (observer.isConnected()) {
+                    observer.disconnect();
+                }
+            } catch (Exception ignored) {
+                // 忽略清理异常
+            }
+            observer.close();
+        }
+    }
+
+    @Test
     void dispatchesCommandsOnHandlerThreadAndPublishesAck() throws Exception {
         String brokerUrl = environment.getProperty("iot.mqtt.broker-url");
         String suffix = shortId();

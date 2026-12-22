@@ -55,8 +55,10 @@ public class CollectorTaskExecutor {
             if (values == null || values.isEmpty() || !runtime.isActive()) {
                 return;
             }
+            // 一次采集批次共享同一事件时间，重投时 payload 保持不变以支撑幂等去重
+            long collectedAtMs = System.currentTimeMillis();
             for (PointValue value : values) {
-                mqttGateway.publishData(deviceId, value.pointKey(), value.value());
+                mqttGateway.publishData(deviceId, value.pointKey(), value.value(), collectedAtMs);
             }
             log.debug("任务 {} generation={} 本轮采集 {} 个点位",
                     runtime.taskName(), runtime.generation(), values.size());

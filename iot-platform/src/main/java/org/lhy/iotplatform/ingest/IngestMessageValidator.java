@@ -9,8 +9,10 @@ import org.lhy.iotplatform.dto.DeviceDataDto;
 import org.lhy.iotplatform.entity.DeviceData;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.Optional;
 
 @Slf4j
@@ -71,7 +73,22 @@ public class IngestMessageValidator {
         }
 
         data.setDeviceId(deviceId);
-        data.setReceivedAt(LocalDateTime.now(ZONE));
+        LocalDateTime now = LocalDateTime.now(ZONE);
+        data.setEventTime(parseEventTime(dto.getEventTime(), now));
+        data.setReceivedAt(now);
         return IngestValidationResult.accepted(data, topicDeviceId);
+    }
+
+    /** 解析驱动上报的事件时间；缺失或非法时回退到接收时间，保证 NOT NULL 且不拒收旧报文 */
+    private LocalDateTime parseEventTime(String raw, LocalDateTime fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            return LocalDateTime.ofInstant(Instant.parse(raw.trim()), ZONE);
+        } catch (DateTimeParseException e) {
+            log.debug("上报 eventTime 格式非法，回退到接收时间: {}", raw);
+            return fallback;
+        }
     }
 }

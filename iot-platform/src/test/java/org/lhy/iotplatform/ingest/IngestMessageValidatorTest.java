@@ -168,6 +168,37 @@ class IngestMessageValidatorTest {
     }
 
     @Test
+    void parsesEventTimeWhenPresent() {
+        when(deviceRegistry.check("sim-01", "value")).thenReturn(Optional.empty());
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult result = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":5,\"eventTime\":\"2026-12-21T12:34:56.789Z\"}");
+
+        assertTrue(result.accepted());
+        assertNotNull(result.data().getEventTime());
+        assertEquals("2026-12-21T12:34:56.789Z",
+                result.data().getEventTime().atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                        .toInstant().toString());
+    }
+
+    @Test
+    void fallsBackEventTimeToReceivedAtWhenMissingOrInvalid() {
+        when(deviceRegistry.check("sim-01", "value")).thenReturn(Optional.empty());
+        IngestMessageValidator validator = validator();
+
+        IngestValidationResult missing = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":5}");
+        assertTrue(missing.accepted());
+        assertEquals(missing.data().getReceivedAt(), missing.data().getEventTime());
+
+        IngestValidationResult invalid = validator.validate("sim-01",
+                "{\"deviceId\":\"sim-01\",\"pointKey\":\"value\",\"value\":5,\"eventTime\":\"not-a-time\"}");
+        assertTrue(invalid.accepted());
+        assertEquals(invalid.data().getReceivedAt(), invalid.data().getEventTime());
+    }
+
+    @Test
     void forwardsRegistryRejectionsWithMetadata() {
         when(deviceRegistry.check("sim-01", "nope"))
                 .thenReturn(Optional.of(IngestRejectionReason.UNKNOWN_POINT));

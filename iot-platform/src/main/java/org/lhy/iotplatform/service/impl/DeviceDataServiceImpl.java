@@ -81,7 +81,7 @@ public class DeviceDataServiceImpl
         try {
             List<DeviceData> rows = batch.stream().map(BufferedData::data).toList();
             transactionTemplate.executeWithoutResult(
-                    status -> saveBatch(rows, ingestProperties.getBatchSize()));
+                    status -> baseMapper.insertIgnoreBatch(rows));
             if (consecutiveFailures > 0) {
                 log.info("批量入库恢复，此前连续失败 {} 次", consecutiveFailures);
             }
@@ -132,7 +132,7 @@ public class DeviceDataServiceImpl
         for (int i = 0; i < batch.size(); i++) {
             BufferedData item = batch.get(i);
             try {
-                save(item.data());
+                baseMapper.insertIgnoreOne(item.data());
                 success++;
             } catch (Exception e) {
                 if (isConnectionFailure(e)) {

@@ -20,6 +20,7 @@ import org.lhy.modbusdriver.dto.command.CommandAck;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -240,7 +241,7 @@ public class MqttGateway {
         return options;
     }
 
-    public void publishData(String deviceId, String pointKey, double value) {
+    public void publishData(String deviceId, String pointKey, double value, long collectedAtMs) {
         MqttClient current = client;
         if (closed || current == null || !current.isConnected()) {
             long now = System.currentTimeMillis();
@@ -256,6 +257,7 @@ public class MqttGateway {
             payload.put("deviceId", deviceId);
             payload.put("pointKey", pointKey);
             payload.put("value", value);
+            payload.put("eventTime", Instant.ofEpochMilli(collectedAtMs).toString());
             byte[] bytes = objectMapper.writeValueAsBytes(payload);
             String topic = "device/" + deviceId + "/data";
             current.publish(topic, bytes, mqttProperties.getQos(), false);

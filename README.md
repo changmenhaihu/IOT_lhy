@@ -71,6 +71,7 @@ flowchart LR
 - 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
 - 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
 - 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用、`value` 非空且为有限数，未知/禁用设备点位或数值非法的数据在入队前丢弃并计数，不进入死信
+- 入库幂等去重：驱动采集时打点 `eventTime`（ISO-8601 UTC，一次采集批次共享同一时间），`device_data` 以 `(device_id, point_key, event_time)` 唯一索引 + `INSERT ... ON DUPLICATE KEY UPDATE` 保证 MQTT QoS1 重投/失败回队重试只落一条；缺 `eventTime` 的旧报文回退到接收时间（不拒收）；存量 NULL 由 `sql/07_dedup_event_time.sql` 按 id 派生唯一值回填后再加唯一索引
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
 - 半双工通道保护：`ReentrantLock` 保证采集与写入串行执行
 
@@ -85,7 +86,9 @@ iot-project/
 │   ├── 02_device_task.sql           # 设备 / 点位 / 采集任务表与 sim-01 示例数据
 │   ├── 03_security.sql              # 用户 / 角色 / 权限 / 关联表 / 操作审计表与初始数据
 │   ├── 04_device_status.sql         # device 在线/采集健康/离线字段与索引、collector_status 表（幂等）
-│   └── 05_command.sql               # device_command 控制指令生命周期表（幂等）
+│   ├── 05_command.sql               # device_command 控制指令生命周期表（幂等）
+│   ├── 06_contract.sql              # command:query 权限补授（幂等）
+│   └── 07_dedup_event_time.sql      # device_data 加 event_time、回填存量、加幂等唯一索引（幂等）
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
 │   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status / cmd ack
@@ -192,10 +195,11 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 - `sql/03_security.sql`：`sys_user`、`sys_role`、`sys_permission`、`sys_user_role`、`sys_role_permission`、`sys_operate_log` 表，以及内置角色 `admin`（全部 29 项权限）、`operator`（`device:view`、`point:view`、`task:view`、`data:view`、`control:execute`）与初始管理员账号 `admin` / `admin123`；`sql/06_contract.sql` 在其上新增第 30 项权限 `command:query` 并补授 admin/operator（幂等，可重复执行）；
 - `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表；
 - `sql/05_command.sql`：创建 `device_command` 控制指令生命周期表（`command_id` 唯一、状态、尝试次数、重试/过期时间、迟到 ACK 标记、错误信息等）及 `idx_device_command_retry`、`idx_device_command_device_created` 索引。
+- `sql/07_dedup_event_time.sql`：为 `device_data` 幂等新增 `event_time DATETIME(3) NOT NULL`（采集事件时间），将存量 `NULL` 按主键 `id` 派生唯一值回填（避免相同默认值导致唯一索引冲突），再加唯一索引 `uk_device_point_event (device_id, point_key, event_time)`；已有旧库在启动新版平台/驱动前必须执行此脚本。
 
 ```bash
 # Git Bash / macOS / Linux
-for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql; do
+for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -207,12 +211,14 @@ Get-Content ./sql/02_device_task.sql -Raw | docker exec -i my-mysql mysql -uroot
 Get-Content ./sql/03_security.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/04_device_status.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/05_command.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/06_contract.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/07_dedup_event_time.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 ```
 
 已有旧库升级时，按需执行尚未应用的脚本（均可重复执行，不会影响已有数据）：
 
 ```bash
-for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql; do
+for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -643,7 +649,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
 - 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
 - 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
-- 入库语义为 at-least-once，MQTT 重投时可能产生重复数据；
+- 入库语义为 at-least-once，但以 `(device_id, point_key, event_time)` 唯一索引实现幂等，MQTT 重投不会重复落库；`eventTime` 依赖驱动时钟，跨主机部署需保证驱动与平台时钟同步，且采集周期需大于时间精度（毫秒），同一设备点位同一毫秒内多次采集仍会合并为一条；
 - 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
 - 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信等场景的业务集成测试。
 
@@ -657,6 +663,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 平台侧控制值范围校验：按点位数据类型与缩放/偏移换算同步拒绝非法值
 - [x] 平台侧控制前覆盖校验：点位必须完整落在启用且参数有效的采集任务范围内
 - [x] 入库质量检查：拦截未知/禁用设备与点位、主题报文设备号不一致的数据，拒绝数据不进入死信
+- [x] 入库幂等去重：驱动上报 `eventTime`，`(device_id, point_key, event_time)` 唯一索引 + `ON DUPLICATE KEY UPDATE`，存量 NULL 回填（`sql/07_dedup_event_time.sql`）
 - [x] 接口安全：Redis Token 登录会话、`@RequirePerm` 注解鉴权、RBAC 用户 / 角色 / 权限管理、BCrypt 密码存储
 - [x] 操作审计：`@OperateLog` AOP + 异步线程池写入 MySQL，分页查询与 MapStruct 转换
 - [x] 指令生命周期管理：设备 ACK、超时重试、执行状态查询

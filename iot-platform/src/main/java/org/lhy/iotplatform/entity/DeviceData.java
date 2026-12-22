@@ -15,6 +15,7 @@ public class DeviceData {
     private String deviceId;
     private String pointKey;
     private Double metricValue;
+    private LocalDateTime eventTime;
     private LocalDateTime receivedAt;
 
 
