@@ -648,7 +648,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 分页已覆盖设备 / 点位 / 任务 / 用户 / 角色 / 权限 / 审计日志全部列表接口（统一 `PageResult`），但仅支持 page/size，暂不支持按名称 / 状态等条件筛选；成功响应统一包裹为 `ApiResponse`、错误响应为 `ApiError`（驱动配置与文档端点除外）；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
 - 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
-- 死信暂存为本地 JSONL 文件（`data/dead-letter/`），暂无自动重放与死信管理接口；
+- 死信存储已抽象为 `DeadLetterStore` 接口（记录模型 `DeadLetterRecord` + 原因分类 `DeadLetterErrorType`），默认实现 `JsonlDeadLetterStore` 写本地 JSONL（`data/dead-letter/`），入库链路只依赖接口；后续可替换为数据库 / 对象存储实现以支撑重放与管理接口，但暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，但以 `(device_id, point_key, event_time)` 唯一索引实现幂等，MQTT 重投不会重复落库；`eventTime` 依赖驱动时钟，跨主机部署需保证驱动与平台时钟同步，且采集周期需大于时间精度（毫秒），同一设备点位同一毫秒内多次采集仍会合并为一条；
 - 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
 - 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信等场景的业务集成测试。

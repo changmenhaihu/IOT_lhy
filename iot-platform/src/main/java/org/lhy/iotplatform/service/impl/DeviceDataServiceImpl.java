@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.lhy.iotplatform.config.IngestProperties;
-import org.lhy.iotplatform.deadletter.DeadLetterWriter;
+import org.lhy.iotplatform.deadletter.DeadLetterErrorType;
+import org.lhy.iotplatform.deadletter.DeadLetterRecord;
+import org.lhy.iotplatform.deadletter.DeadLetterStore;
 import org.lhy.iotplatform.entity.DeviceData;
 import org.lhy.iotplatform.ingest.IngestMessageValidator;
 import org.lhy.iotplatform.ingest.IngestQualityMonitor;
@@ -48,7 +50,7 @@ public class DeviceDataServiceImpl
     private int bufferSize;
 
     private final IngestProperties ingestProperties;
-    private final DeadLetterWriter deadLetterWriter;
+    private final DeadLetterStore deadLetterStore;
     private final TransactionTemplate transactionTemplate;
     private final IngestMessageValidator messageValidator;
     private final IngestQualityMonitor qualityMonitor;
@@ -147,7 +149,8 @@ public class DeviceDataServiceImpl
                     enqueue(new BufferedData(item.data(), attempts));
                     requeued++;
                 } else {
-                    deadLetterWriter.write(item.data(), attempts, classifyErrorType(e), rootMessage(e));
+                    deadLetterStore.write(DeadLetterRecord.of(
+                            item.data(), attempts, classifyErrorType(e), rootMessage(e)));
                     deadLettered++;
                 }
             }
@@ -170,8 +173,9 @@ public class DeviceDataServiceImpl
             }
         }
         if (evicted != null) {
-            deadLetterWriter.write(evicted.data(), evicted.attempts(), "QUEUE_OVERFLOW",
-                    "队列容量 " + ingestProperties.getQueueCapacity() + " 已满，淘汰最旧数据");
+            deadLetterStore.write(DeadLetterRecord.of(
+                    evicted.data(), evicted.attempts(), DeadLetterErrorType.QUEUE_OVERFLOW,
+                    "队列容量 " + ingestProperties.getQueueCapacity() + " 已满，淘汰最旧数据"));
         }
     }
 
@@ -232,23 +236,23 @@ public class DeviceDataServiceImpl
         return false;
     }
 
-    private String classifyErrorType(Throwable throwable) {
+    private DeadLetterErrorType classifyErrorType(Throwable throwable) {
         Throwable current = throwable;
         while (current != null) {
             if (current instanceof DataTruncation
                     || current instanceof SQLDataException
                     || current instanceof SQLIntegrityConstraintViolationException) {
-                return "DATA";
+                return DeadLetterErrorType.DATA;
             }
             if (current instanceof SQLException sqlException) {
                 String sqlState = sqlException.getSQLState();
                 if (sqlState != null && (sqlState.startsWith("22") || sqlState.startsWith("23"))) {
-                    return "DATA";
+                    return DeadLetterErrorType.DATA;
                 }
             }
             current = current.getCause();
         }
-        return "UNKNOWN";
+        return DeadLetterErrorType.UNKNOWN;
     }
 
     private String rootMessage(Throwable throwable) {
