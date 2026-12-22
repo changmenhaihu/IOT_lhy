@@ -44,6 +44,7 @@ iot:
     max-attempts: 3
     scan-interval-ms: 1000
     ack-queue-capacity: 1000
+    offline-policy: lenient   # lenient=宽松(默认，等 ACK 超时)；strict=设备离线快速拒绝下发
   ingest:
     batch-size: 100
     flush-interval-ms: 500

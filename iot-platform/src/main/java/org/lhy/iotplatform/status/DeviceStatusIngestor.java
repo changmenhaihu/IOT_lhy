@@ -44,6 +44,7 @@ public class DeviceStatusIngestor {
     private final ConcurrentHashMap<String, HeartbeatUpdate> pendingHeartbeats = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong lastDropWarnAt = new AtomicLong(0L);
+    private final AtomicLong droppedSignalCount = new AtomicLong(0L);
 
     private ArrayBlockingQueue<StatusSignal> signals;
     private int batchSize;
@@ -117,8 +118,14 @@ public class DeviceStatusIngestor {
         if (previous == null && !signals.offer(new HeartbeatSignal(topicDeviceId))) {
             // 无条件移除：入队失败期间可能有更新的心跳覆盖了当前值且未再入队，只按值移除会留下永不被消费的条目
             pendingHeartbeats.remove(topicDeviceId);
-            warnDrop("心跳队列已满，丢弃 deviceId=" + topicDeviceId);
+            long dropped = droppedSignalCount.incrementAndGet();
+            warnDrop("心跳队列已满，丢弃 deviceId=" + topicDeviceId + " 累计丢弃=" + dropped);
         }
+    }
+
+    /** 累计因队列满而丢弃的状态信号数，供监控/诊断读取。 */
+    public long getDroppedSignalCount() {
+        return droppedSignalCount.get();
     }
 
     public void onCollectorStatus(String topicCollectorId, String payload) {
@@ -157,7 +164,8 @@ public class DeviceStatusIngestor {
                 nowMillis()
         );
         if (!signals.offer(new CollectorStatusSignal(event))) {
-            warnDrop("状态队列已满，丢弃 collectorStatus collectorId=" + topicCollectorId);
+            long dropped = droppedSignalCount.incrementAndGet();
+            warnDrop("状态队列已满，丢弃 collectorStatus collectorId=" + topicCollectorId + " 累计丢弃=" + dropped);
         }
     }
 

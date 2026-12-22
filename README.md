@@ -54,8 +54,10 @@ flowchart LR
 - Modbus TCP 保持寄存器采集与写入
 - 多设备、多点位、多采集任务管理：设备 / 点位 / 任务 REST API，参数校验与级联删除
 - 多设备 / 多点位控制：按 `deviceId + pointKey` 路由，校验 `writable`，支持 `UINT16 / INT16 / UINT32 / INT32 / FLOAT32`
-- 控制指令生命周期：`POST .../control` 返回 `202 Accepted` 与 `commandId/status/attempt`；指令落库 `device_command`，无 ACK 时按 `ack-timeout-ms` 与 `max-attempts` 自动重试，全部超时标记 `TIMEOUT`（`ACK_TIMEOUT`）；超时后到达的迟到 ACK 将状态覆盖为实际 `SUCCESS/FAILED` 并标记 `lateAck=true`、保留 `timeoutAt`；`GET /api/commands/{commandId}` 查询执行状态
-- 指令 ACK 入队：平台订阅 `device/+/cmd/ack`，校验主题与报文 `deviceId` 一致及字段合法性后放入有界队列（默认 1000），由单线程消费者条件更新指令状态，队列满时丢弃并节流告警
+- 控制指令生命周期：`POST .../control` 返回 `202 Accepted` 与 `commandId/status/attempt`；指令落库 `device_command`，无 ACK 时按 `ack-timeout-ms` 与 `max-attempts` 自动重试，全部超时标记 `TIMEOUT`（`ACK_TIMEOUT`）；超时后到达的迟到 ACK 将状态覆盖为实际 `SUCCESS/FAILED` 并标记 `lateAck=true`、保留 `timeoutAt`；`GET /api/commands/{commandId}` 查询执行状态、`GET /api/commands` 分页列表（可按设备/状态过滤）、`POST /api/commands/{commandId}/cancel` 取消（仅 `SENT`）、`POST /api/commands/{commandId}/retry` 人工重试（新建指令）
+- 指令 ACK 入队：平台订阅 `device/+/cmd/ack`，校验主题与报文 `deviceId` 一致及字段合法性后放入有界队列（默认 1000），由单线程消费者条件更新指令状态，队列满时丢弃并节流告警；心跳队列与 ACK 队列相互独立、各自单线程消费，二者队列满丢弃均累计计数（`@TempDir` 无关的 `getDroppedAckCount/getDroppedSignalCount` 供监控诊断）
+- 设备离线策略：`iot.command.offline-policy` 支持 `lenient`（默认，不做 fail-fast，等 ACK 超时）与 `strict`（下发时设备离线直接 `409` 快速拒绝）；`strict` 模式仅以设备 `online` 状态判定，心跳上线后恢复下发
+- 设备状态变更历史：`device_status_history` 记录 `online` 每次翻转（上线/离线）的时刻、可达状态、离线原因与采集器 ID，仅状态真正变化时落一条；`GET /api/devices/{deviceId}/status/history` 分页查询
 - 驱动执行可靠性与幂等：指令在单线程有界队列（`command-handler`，容量 100）执行，ACK 区分永久失败与可重试失败（`errorCode/retryable`）；成功及确定性永久失败（过期、点位不存在、只读、值非法）结果按 `commandId` 短时缓存（默认 120s），MQTT 重投不重复判定/写寄存器；无 `commandId` 的旧格式指令直接丢弃并告警
 - 配置热更新：驱动每 30s 拉取配置快照，自动新增、取消采集任务
 - 数据订阅通配主题 `device/+/data`，报文携带 `pointKey`，支持多测点入库
@@ -88,7 +90,8 @@ iot-project/
 │   ├── 04_device_status.sql         # device 在线/采集健康/离线字段与索引、collector_status 表（幂等）
 │   ├── 05_command.sql               # device_command 控制指令生命周期表（幂等）
 │   ├── 06_contract.sql              # command:query 权限补授（幂等）
-│   └── 07_dedup_event_time.sql      # device_data 加 event_time、回填存量、加幂等唯一索引（幂等）
+│   ├── 07_dedup_event_time.sql      # device_data 加 event_time、回填存量、加幂等唯一索引（幂等）
+│   └── 08_device_status_history.sql # device_status_history 设备在线状态变更历史表（幂等）
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
 │   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status / cmd ack
@@ -196,10 +199,11 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 - `sql/04_device_status.sql`：为 `device` 表幂等新增 `online`、`reachable`、`last_heartbeat_at`、`last_collect_success_at`、`offline_at`、`offline_reason`、`collector_id` 字段与 `idx_device_online_heartbeat`、`idx_device_collector_online` 索引，并创建 `collector_status` 表；
 - `sql/05_command.sql`：创建 `device_command` 控制指令生命周期表（`command_id` 唯一、状态、尝试次数、重试/过期时间、迟到 ACK 标记、错误信息等）及 `idx_device_command_retry`、`idx_device_command_device_created` 索引。
 - `sql/07_dedup_event_time.sql`：为 `device_data` 幂等新增 `event_time DATETIME(3) NOT NULL`（采集事件时间），将存量 `NULL` 按主键 `id` 派生唯一值回填（避免相同默认值导致唯一索引冲突），再加唯一索引 `uk_device_point_event (device_id, point_key, event_time)`；已有旧库在启动新版平台/驱动前必须执行此脚本。
+- `sql/08_device_status_history.sql`：创建 `device_status_history` 表（设备 `online` 状态翻转历史：变更后状态、可达状态、离线原因、采集器 ID、变更时刻）及 `idx_device_status_history_device_time` 索引，幂等可重复执行。
 
 ```bash
 # Git Bash / macOS / Linux
-for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql; do
+for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -213,12 +217,13 @@ Get-Content ./sql/04_device_status.sql -Raw | docker exec -i my-mysql mysql -uro
 Get-Content ./sql/05_command.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/06_contract.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/07_dedup_event_time.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/08_device_status_history.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 ```
 
 已有旧库升级时，按需执行尚未应用的脚本（均可重复执行，不会影响已有数据）：
 
 ```bash
-for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql; do
+for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -295,6 +300,7 @@ iot:
     max-attempts: 3           # 最大尝试次数（含首次下发）
     scan-interval-ms: 1000    # 超时重试 / TIMEOUT 扫描间隔
     ack-queue-capacity: 1000  # 指令 ACK 有界队列容量
+    offline-policy: lenient   # lenient=宽松(默认，等 ACK 超时)；strict=设备离线快速拒绝下发
 ```
 
 ```yaml
@@ -500,6 +506,10 @@ mvn test
 | GET | `/api/devices/{deviceId}/data` | `pointKey`：点位标识（可选）；`from`、`to`：ISO-8601 时间（可选）；`limit`：默认 100，最大 500 | 按接收时间倒序返回历史数据，可按点位过滤 |
 | POST | `/api/devices/{deviceId}/points/{pointKey}/control` | JSON 请求体：`{"value": 888}`，`value` 必填、支持小数 | 校验设备与点位启用、`writable=true`、点位被启用任务覆盖及控制值范围/缩放换算后，落库 `device_command`（`SENT`）并向 `device/{deviceId}/cmd` 发布带 `commandId/attempt/issuedAt/expiresAt` 的指令，返回 `202 Accepted` |
 | GET | `/api/commands/{commandId}` | - | 需 `command:query` 权限；查询指令当前状态、尝试次数、错误信息、`lateAck` 与各时间戳 |
+| GET | `/api/commands` | `page`/`size`（默认 1/20）、`deviceId`（可选）、`status`（可选） | 需 `command:query` 权限；分页查询指令，按创建时间倒序，可按设备与状态过滤 |
+| POST | `/api/commands/{commandId}/cancel` | - | 需 `control:execute` 权限；仅 `SENT` 可取消，置 `CANCELLED`（`errorCode=CANCELLED`），返回更新后的状态 |
+| POST | `/api/commands/{commandId}/retry` | - | 需 `control:execute` 权限；仅 `FAILED/TIMEOUT/CANCELLED` 可重试，按原参数新建 `commandId` 并返回 `202` |
+| GET | `/api/devices/{deviceId}/status/history` | `page`/`size`（默认 1/20） | 需 `device:view` 权限；分页查询设备 `online` 状态翻转历史 |
 
 请求字段约定：
 
@@ -582,8 +592,9 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 控制接口状态码：`400` 请求体缺失或 `value` 为空，或控制值按点位 `scaleFactor / valueOffset` 换算后不是整数、超出点位数据类型范围；`404` 设备或点位不存在；`409` 设备 / 点位已禁用、点位 `writable=false`、点位未被启用的采集任务覆盖或点位配置异常；`503` 仅当 MQTT 控制发布端未连接（此时不创建指令记录）。指令落库后首次发布失败仍返回 `202`，由超时扫描任务按重试间隔重新发布。
 - 返回 `202` 只代表平台已校验并记录指令，不代表设备已执行；执行结果通过 `GET /api/commands/{commandId}` 查询，未知 `commandId` 返回 `404`。
 - 指令状态机：`SENT`（已落库并已尝试首次发布）→ `SUCCESS` / `FAILED` / `TIMEOUT`。`SENT` 状态下单次等待 `ack-timeout-ms`（默认 5000ms），超时后若 `attempt < max-attempts`（默认 3）则递增 `attempt` 重发；达到最大尝试次数仍无有效 ACK 则置为 `TIMEOUT`（`errorCode=ACK_TIMEOUT`）。指令 `expiresAt = 创建时间 + ackTimeoutMs * maxAttempts + 5s`，驱动对过期指令返回永久失败 `COMMAND_EXPIRED`。
-- 驱动 ACK 处理：`SUCCESS` ACK 在任意 `attempt` 下均可将 `SENT` 收敛为 `SUCCESS`；`FAILED` ACK 仅接受与当前 `attempt` 相同的尝试，`retryable=false` 或已达到最大尝试次数时置为终态 `FAILED`，`retryable=true` 时仅记录 `errorCode/errorMessage` 并保持 `SENT` 等待重试；`TIMEOUT` 后到达的迟到 ACK 会将状态覆盖为实际 `SUCCESS/FAILED`，置 `lateAck=true` 并保留 `timeoutAt`；终态（`SUCCESS/FAILED`）的重复 ACK 与陈旧 `attempt` 的失败 ACK 被忽略；主题与报文 `deviceId` 不一致或未知 `commandId` 的 ACK 被忽略。
-- 离线设备不做 fail-fast，仍按 ACK 超时与最大尝试次数推进；驱动未刷新配置、通道忙或设备不可达等场景由 ACK 或超时体现。
+- 驱动 ACK 处理（attempt 校验辨析）：`SUCCESS` ACK **不校验 `attempt`**——`SENT` 或 `TIMEOUT` 状态下任意 attempt 的成功 ACK 都会把状态收敛为 `SUCCESS`（语义：设备已成功执行即采纳，不因迟到的旧 attempt 而否定）；`FAILED` ACK **仅接受与当前 `attempt` 相同**的尝试，`SENT` 下 `retryable=false` 或已达最大尝试次数置终态 `FAILED`、`retryable=true` 仅记录错误信息并保持 `SENT` 等待重试，`TIMEOUT` 下同 attempt 的失败 ACK 置 `FAILED`；`TIMEOUT` 后到达的成功/同 attempt 失败 ACK 覆盖状态时置 `lateAck=true` 并保留 `timeoutAt`。
+- "仅覆盖一次"的真实机制：不是靠 attempt 条件，而是靠**状态机终态隔离**——`TIMEOUT → SUCCESS/FAILED` 后进入终态，后续所有 ACK（无论 attempt）都落在 else 分支被忽略，因此 `ackedAt` 与 `lateAck=1` 只会写入一次。终态重复 ACK、陈旧 attempt 的失败 ACK、主题与报文 `deviceId` 不一致或未知 `commandId` 的 ACK 均被忽略。
+- 离线设备策略：`lenient`（默认）不做 fail-fast，仍按 ACK 超时与最大尝试次数推进；`strict` 模式在 `sendCommand` 校验阶段检测设备 `online`，离线即 `409` 拒绝且不创建指令记录。驱动未刷新配置、通道忙或设备不可达等场景由 ACK 或超时体现。
 
 ## MQTT 主题约定
 
@@ -642,12 +653,12 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 当前版本已支持多设备、多点位与多采集任务，但仍存在以下限制：
 
-- **指令状态与查询范围**：`device_command` 仅保存每条指令的当前状态，不保留每次尝试的历史记录；`TIMEOUT` 后的迟到 ACK 仅允许覆盖一次终态；暂无指令列表、取消或人工重试接口；指令状态查询已拆分为独立权限 `command:query`（与下发 `control:execute` 分离）；
-- **指令可靠性边界**：离线设备不做快速失败，仍等待 ACK 超时与最大尝试次数；ACK 队列满时会丢弃 ACK（WARN 节流），对应指令可能进入重试或 `TIMEOUT`；`device_command` 暂无归档清理策略；平台多实例部署时重试扫描依赖条件更新抢占，可能产生无效扫描；驱动幂等缓存仅进程内有效（默认 120s、上限 4096），驱动重启后同一 `commandId` 的重复投递不再去重（仍受平台最大尝试次数与 `expiresAt` 约束）；
+- **指令状态与查询范围**：`device_command` 仅保存每条指令的当前状态，不保留每次尝试的历史记录；已提供 `GET /api/commands` 分页列表（按设备/状态过滤）、`POST /api/commands/{commandId}/cancel`（仅 `SENT`）与 `POST /api/commands/{commandId}/retry`（新建指令，原记录保留）；指令查询权限 `command:query` 与下发/取消/重试 `control:execute` 分离；
+- **指令可靠性边界**：离线策略默认 `lenient`（不 fail-fast、等 ACK 超时），可配 `strict` 快速拒绝；ACK 队列满时会丢弃 ACK（WARN 节流 + 累计丢弃计数），对应指令可能进入重试或 `TIMEOUT`，心跳队列与 ACK 队列相互独立、各自单线程消费；`device_command` 暂无归档清理策略；平台多实例部署时重试扫描依赖条件更新抢占，可能产生无效扫描；驱动幂等缓存仅进程内有效（默认 120s、上限 4096），驱动重启后同一 `commandId` 的重复投递不再去重（仍受平台最大尝试次数与 `expiresAt` 约束）；
 - 安全模块为精简实现：仅有 Redis Token + 注解鉴权与 RBAC（无菜单 / 部门 / 数据权限、无公开注册，用户由管理员创建）；登录暂无验证码、失败次数限制与账号锁定；密码策略仅校验长度与两次输入一致；默认管理员 `admin` / `admin123` 为开发种子数据；生产部署需配合 HTTPS 并立即修改初始密码；
 - 分页已覆盖设备 / 点位 / 任务 / 用户 / 角色 / 权限 / 审计日志全部列表接口（统一 `PageResult`），但仅支持 page/size，暂不支持按名称 / 状态等条件筛选；成功响应统一包裹为 `ApiResponse`、错误响应为 `ApiError`（驱动配置与文档端点除外）；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
-- 在线/离线状态只维护最近状态快照，不保留状态变更历史，也暂无阈值告警与通知；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
+- 设备在线/离线状态除 `device` 表最近快照外，`device_status_history` 记录每次 `online` 翻转（上线/离线）的历史，可分页查询；但无阈值告警与通知，也不记录 `reachable` 的中间变化（仅在线状态翻转时落一条）；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
 - 死信存储已抽象为 `DeadLetterStore` 接口（记录模型 `DeadLetterRecord` + 原因分类 `DeadLetterErrorType`），默认实现 `JsonlDeadLetterStore` 写本地 JSONL（`data/dead-letter/`），入库链路只依赖接口；后续可替换为数据库 / 对象存储实现以支撑重放与管理接口，但暂无自动重放与死信管理接口；
 - 入库语义为 at-least-once，但以 `(device_id, point_key, event_time)` 唯一索引实现幂等，MQTT 重投不会重复落库；`eventTime` 依赖驱动时钟，跨主机部署需保证驱动与平台时钟同步，且采集周期需大于时间精度（毫秒），同一设备点位同一毫秒内多次采集仍会合并为一条；
 - 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
@@ -666,7 +677,9 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 入库幂等去重：驱动上报 `eventTime`，`(device_id, point_key, event_time)` 唯一索引 + `ON DUPLICATE KEY UPDATE`，存量 NULL 回填（`sql/07_dedup_event_time.sql`）
 - [x] 接口安全：Redis Token 登录会话、`@RequirePerm` 注解鉴权、RBAC 用户 / 角色 / 权限管理、BCrypt 密码存储
 - [x] 操作审计：`@OperateLog` AOP + 异步线程池写入 MySQL，分页查询与 MapStruct 转换
-- [x] 指令生命周期管理：设备 ACK、超时重试、执行状态查询
+- [x] 指令生命周期管理：设备 ACK、超时重试、执行状态查询、分页列表、取消与人工重试
+- [x] 设备离线策略：可配置 `lenient`（等 ACK 超时）/ `strict`（离线快速拒绝）
+- [x] 设备状态变更历史：`device_status_history` 记录 `online` 翻转并提供分页查询（`sql/08_device_status_history.sql`）
 - [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
 - [ ] 死信数据重放与管理接口

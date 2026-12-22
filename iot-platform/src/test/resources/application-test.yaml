@@ -37,6 +37,7 @@ iot:
     max-attempts: 2
     scan-interval-ms: 100
     ack-queue-capacity: 1000
+    offline-policy: lenient
   ingest:
     batch-size: 100
     flush-interval-ms: 500

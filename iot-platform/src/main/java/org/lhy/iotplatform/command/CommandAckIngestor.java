@@ -40,6 +40,7 @@ public class CommandAckIngestor {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicLong lastDropWarnAt = new AtomicLong(0L);
+    private final AtomicLong droppedAckCount = new AtomicLong(0L);
 
     private ArrayBlockingQueue<CommandAckEvent> queue;
     private Thread worker;
@@ -128,8 +129,14 @@ public class CommandAckIngestor {
         );
         ArrayBlockingQueue<CommandAckEvent> target = queue;
         if (target == null || !target.offer(event)) {
-            warnDrop("ACK 队列已满，丢弃 commandId=" + commandId);
+            long dropped = droppedAckCount.incrementAndGet();
+            warnDrop("ACK 队列已满，丢弃 commandId=" + commandId + " 累计丢弃=" + dropped);
         }
+    }
+
+    /** 累计因队列满而丢弃的 ACK 数，供监控/诊断读取。 */
+    public long getDroppedAckCount() {
+        return droppedAckCount.get();
     }
 
     private void consumeLoop() {

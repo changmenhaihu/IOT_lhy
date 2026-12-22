@@ -41,7 +41,10 @@ public abstract class AbstractIntegrationTest {
                     "/docker-entrypoint-initdb.d/06_contract.sql")
             .withCopyFileToContainer(
                     MountableFile.forClasspathResource("db/07_dedup_event_time.sql"),
-                    "/docker-entrypoint-initdb.d/07_dedup_event_time.sql");
+                    "/docker-entrypoint-initdb.d/07_dedup_event_time.sql")
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("db/08_device_status_history.sql"),
+                    "/docker-entrypoint-initdb.d/08_device_status_history.sql");
 
     protected static final GenericContainer<?> EMQX = new GenericContainer<>(DockerImageName.parse("emqx/emqx:6.3.3"))
             .withExposedPorts(1883)

@@ -1,14 +1,18 @@
 package org.lhy.iotplatform.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.lhy.iotplatform.command.CommandPublisher;
 import org.lhy.iotplatform.config.CommandProperties;
+import org.lhy.iotplatform.config.OfflinePolicy;
 import org.lhy.iotplatform.dto.command.CommandAckEvent;
 import org.lhy.iotplatform.dto.command.CommandMessage;
 import org.lhy.iotplatform.dto.command.CommandStatusResponse;
 import org.lhy.iotplatform.dto.control.PointControlResponse;
+import org.lhy.iotplatform.dto.security.PageRequest;
+import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.entity.DeviceCommand;
 import org.lhy.iotplatform.entity.DevicePoint;
@@ -43,7 +47,9 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
     private static final String STATUS_SUCCESS = "SUCCESS";
     private static final String STATUS_FAILED = "FAILED";
     private static final String STATUS_TIMEOUT = "TIMEOUT";
+    private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String ERROR_ACK_TIMEOUT = "ACK_TIMEOUT";
+    private static final String ERROR_CANCELLED = "CANCELLED";
     private static final String ERROR_MESSAGE_ACK_TIMEOUT = "在最大尝试次数内未收到设备执行回执";
     private static final long EXPIRES_GRACE_MS = 5000L;
     private static final int SCAN_BATCH_SIZE = 100;
@@ -163,6 +169,17 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
               AND attempt = ?
             """;
 
+    private static final String CANCEL_SQL = """
+            UPDATE device_command
+            SET status = 'CANCELLED',
+                error_code = ?,
+                error_message = ?,
+                next_retry_at = NULL,
+                updated_at = ?
+            WHERE command_id = ?
+              AND status = 'SENT'
+            """;
+
     private final JdbcTemplate jdbcTemplate;
     private final DeviceCommandMapper deviceCommandMapper;
     private final DeviceManagementService deviceManagementService;
@@ -174,6 +191,10 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
         Device device = deviceManagementService.getDevice(deviceId);
         if (!Boolean.TRUE.equals(device.getEnabled())) {
             throw ApiException.conflict("设备已禁用: " + deviceId);
+        }
+        if (properties.getOfflinePolicy() == OfflinePolicy.STRICT
+                && !Boolean.TRUE.equals(device.getOnline())) {
+            throw ApiException.conflict("设备离线，快速拒绝下发: " + deviceId);
         }
         DevicePoint point = deviceManagementService.getPoint(deviceId, pointKey);
         if (!Boolean.TRUE.equals(point.getEnabled())) {
@@ -225,6 +246,65 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
         if (command == null) {
             throw ApiException.notFound("控制指令不存在: " + commandId);
         }
+        return toStatusResponse(command);
+    }
+
+    @Override
+    public PageResult<CommandStatusResponse> listCommands(PageRequest pageRequest, String deviceId, String status) {
+        PageRequest page = pageRequest == null
+                ? PageRequest.of(PageRequest.DEFAULT_PAGE, PageRequest.DEFAULT_SIZE) : pageRequest;
+        String normalizedStatus = status == null || status.isBlank()
+                ? null : status.trim().toUpperCase(Locale.ROOT);
+        LambdaQueryWrapper<DeviceCommand> query = new LambdaQueryWrapper<DeviceCommand>()
+                .eq(deviceId != null && !deviceId.isBlank(), DeviceCommand::getDeviceId, deviceId)
+                .eq(normalizedStatus != null, DeviceCommand::getStatus, normalizedStatus)
+                .orderByDesc(DeviceCommand::getCreatedAt)
+                .orderByDesc(DeviceCommand::getId);
+        Page<DeviceCommand> result = deviceCommandMapper.selectPage(
+                new Page<>(page.page(), page.size()), query);
+        List<CommandStatusResponse> records = result.getRecords().stream()
+                .map(this::toStatusResponse)
+                .toList();
+        return new PageResult<>(records, result.getTotal(), result.getCurrent(), result.getSize());
+    }
+
+    @Override
+    public void cancelCommand(String commandId) {
+        DeviceCommand command = requireCommand(commandId);
+        if (!STATUS_SENT.equals(command.getStatus())) {
+            throw ApiException.conflict("仅 SENT 状态的指令可取消，当前状态: " + command.getStatus());
+        }
+        LocalDateTime now = nowMillis();
+        int updated = jdbcTemplate.update(CANCEL_SQL,
+                ERROR_CANCELLED, "人工取消指令", toTimestamp(now), command.getCommandId());
+        if (updated == 0) {
+            throw ApiException.conflict("指令状态已变化，取消失败: " + command.getCommandId());
+        }
+        log.info("控制指令已取消 commandId={} device={}", command.getCommandId(), command.getDeviceId());
+    }
+
+    @Override
+    public PointControlResponse retryCommand(String commandId) {
+        DeviceCommand original = requireCommand(commandId);
+        String status = original.getStatus();
+        if (!STATUS_FAILED.equals(status) && !STATUS_TIMEOUT.equals(status) && !STATUS_CANCELLED.equals(status)) {
+            throw ApiException.conflict("仅 FAILED/TIMEOUT/CANCELLED 状态的指令可人工重试，当前状态: " + status);
+        }
+        log.info("人工重试控制指令，新建指令 commandId={} -> device={} point={}",
+                original.getCommandId(), original.getDeviceId(), original.getPointKey());
+        return sendCommand(original.getDeviceId(), original.getPointKey(), original.getCommandValue());
+    }
+
+    private DeviceCommand requireCommand(String commandId) {
+        DeviceCommand command = commandId == null || commandId.isBlank()
+                ? null : findCommand(commandId.trim());
+        if (command == null) {
+            throw ApiException.notFound("控制指令不存在: " + commandId);
+        }
+        return command;
+    }
+
+    private CommandStatusResponse toStatusResponse(DeviceCommand command) {
         return new CommandStatusResponse(
                 command.getCommandId(),
                 command.getDeviceId(),

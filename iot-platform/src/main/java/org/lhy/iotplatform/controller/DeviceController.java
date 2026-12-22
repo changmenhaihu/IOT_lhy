@@ -10,7 +10,9 @@ import org.lhy.iotplatform.dto.management.DeviceUpdateRequest;
 import org.lhy.iotplatform.dto.security.PageRequest;
 import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.Device;
+import org.lhy.iotplatform.entity.DeviceStatusHistory;
 import org.lhy.iotplatform.service.DeviceManagementService;
+import org.lhy.iotplatform.service.DeviceStatusService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,12 +31,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class DeviceController {
 
     private final DeviceManagementService deviceManagementService;
+    private final DeviceStatusService deviceStatusService;
 
     @GetMapping
     @RequirePerm("device:view")
     public PageResult<Device> list(@RequestParam(defaultValue = "1") long page,
                                    @RequestParam(defaultValue = "20") long size) {
         return deviceManagementService.pageDevices(PageRequest.of(page, size));
+    }
+
+    @GetMapping("/{deviceId}/status/history")
+    @RequirePerm("device:view")
+    public PageResult<DeviceStatusHistory> statusHistory(@PathVariable String deviceId,
+                                                         @RequestParam(defaultValue = "1") long page,
+                                                         @RequestParam(defaultValue = "20") long size) {
+        return deviceStatusService.listStatusHistory(deviceId, PageRequest.of(page, size));
     }
 
     @GetMapping("/{deviceId}")
