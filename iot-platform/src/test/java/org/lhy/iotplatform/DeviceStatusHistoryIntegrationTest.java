@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -22,6 +23,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class DeviceStatusHistoryIntegrationTest extends AbstractIntegrationTest {
+
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     @Autowired
     private DeviceManagementService deviceManagementService;
@@ -53,7 +56,7 @@ class DeviceStatusHistoryIntegrationTest extends AbstractIntegrationTest {
         String collectorId = "hist-col-" + UUID.randomUUID().toString().substring(0, 8);
 
         // 首次上线：0 -> 1，应记录一条上线历史
-        applyHeartbeat(deviceId, collectorId, true, LocalDateTime.now());
+        applyHeartbeat(deviceId, collectorId, true, LocalDateTime.now(ZONE).plusSeconds(10));
         List<DeviceStatusHistory> afterOnline = history(deviceId);
         assertThat(afterOnline).hasSize(1);
         assertThat(afterOnline.get(0).getOnline()).isTrue();
@@ -61,7 +64,7 @@ class DeviceStatusHistoryIntegrationTest extends AbstractIntegrationTest {
         assertThat(afterOnline.get(0).getCollectorId()).isEqualTo(collectorId);
 
         // 重复心跳但 online 未变：不应新增历史
-        applyHeartbeat(deviceId, collectorId, false, LocalDateTime.now().plusSeconds(1));
+        applyHeartbeat(deviceId, collectorId, false, LocalDateTime.now(ZONE).plusSeconds(11));
         assertThat(history(deviceId)).hasSize(1);
 
         // 禁用导致 1 -> 0：应记录一条离线历史，原因为 DISABLED
@@ -85,9 +88,7 @@ class DeviceStatusHistoryIntegrationTest extends AbstractIntegrationTest {
         String deviceA = createDevice();
         String deviceB = createDevice();
         String collectorId = "hist-col-" + UUID.randomUUID().toString().substring(0, 8);
-        LocalDateTime base = LocalDateTime.now();
-
-        LocalDateTime future = LocalDateTime.now().plusSeconds(10);
+        LocalDateTime future = LocalDateTime.now(ZONE).plusSeconds(10);
         applyHeartbeat(deviceA, collectorId, true, future.minusSeconds(3));
         disableDevice(deviceA);
         // 重新启用后再上线，产生第三条翻转历史

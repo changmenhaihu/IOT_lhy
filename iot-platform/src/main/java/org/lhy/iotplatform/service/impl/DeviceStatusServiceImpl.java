@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.sql.Timestamp;
 import java.sql.Types;
@@ -73,6 +74,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
               AND online = 1
               AND enabled = 1
               AND (last_heartbeat_at IS NULL OR last_heartbeat_at <= ?)
+              AND device_id = ?
             """;
 
     private static final String DISABLED_SQL = """
@@ -94,6 +96,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
             WHERE online = 1
               AND enabled = 1
               AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)
+              AND device_id = ?
             """;
 
     private static final String SELECT_COLLECTOR_OFFLINE_TARGETS_SQL = """
@@ -102,6 +105,8 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
               AND online = 1
               AND enabled = 1
               AND (last_heartbeat_at IS NULL OR last_heartbeat_at <= ?)
+            ORDER BY device_id
+            FOR UPDATE
             """;
 
     private static final String SELECT_TIMEOUT_TARGETS_SQL = """
@@ -109,6 +114,8 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
             WHERE online = 1
               AND enabled = 1
               AND (last_heartbeat_at IS NULL OR last_heartbeat_at < ?)
+            ORDER BY device_id
+            FOR UPDATE
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -117,6 +124,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
     private final DeviceStatusProperties properties;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void applyHeartbeats(List<HeartbeatUpdate> updates) {
         if (updates == null || updates.isEmpty()) {
             return;
@@ -196,20 +204,27 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
         List<Map<String, Object>> targets = jdbcTemplate.queryForList(
                 SELECT_COLLECTOR_OFFLINE_TARGETS_SQL,
                 event.collectorId(), toTimestamp(event.receivedAt()));
-        int offlineCount = jdbcTemplate.update(COLLECTOR_OFFLINE_SQL,
-                toTimestamp(event.receivedAt()),
-                reason,
-                event.collectorId(),
-                toTimestamp(event.receivedAt()));
+        int offlineCount = 0;
+        for (Map<String, Object> row : targets) {
+            String deviceId = stringOf(row.get("device_id"));
+            int updated = jdbcTemplate.update(COLLECTOR_OFFLINE_SQL,
+                    toTimestamp(event.receivedAt()),
+                    reason,
+                    event.collectorId(),
+                    toTimestamp(event.receivedAt()),
+                    deviceId);
+            if (updated > 0) {
+                offlineCount += updated;
+                writeHistory(deviceId, false, false, reason,
+                        stringOf(row.get("collector_id")), event.receivedAt());
+            }
+        }
         log.info("采集器离线 collectorId={} reason={} offlineDevices={}",
                 event.collectorId(), reason, offlineCount);
-        for (Map<String, Object> row : targets) {
-            writeHistory(stringOf(row.get("device_id")), false, false, reason,
-                    stringOf(row.get("collector_id")), event.receivedAt());
-        }
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void markDisabled(String deviceId, LocalDateTime offlineAt) {
         LocalDateTime effectiveTime = offlineAt == null
                 ? nowMillis() : offlineAt.truncatedTo(ChronoUnit.MILLIS);
@@ -222,6 +237,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @Scheduled(fixedDelayString = "${iot.device-status.check-interval-ms:5000}")
     public int markHeartbeatTimeouts() {
         try {
@@ -230,17 +246,23 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
             LocalDateTime threshold = now.minus(Duration.ofMillis(timeoutMs));
             List<Map<String, Object>> targets = jdbcTemplate.queryForList(
                     SELECT_TIMEOUT_TARGETS_SQL, toTimestamp(threshold));
-            int updated = jdbcTemplate.update(TIMEOUT_SQL,
-                    toTimestamp(now), toTimestamp(threshold));
+            int updated = 0;
+            for (Map<String, Object> row : targets) {
+                String deviceId = stringOf(row.get("device_id"));
+                int count = jdbcTemplate.update(TIMEOUT_SQL,
+                        toTimestamp(now), toTimestamp(threshold), deviceId);
+                if (count > 0) {
+                    updated += count;
+                    writeHistory(deviceId, false, false, "HEARTBEAT_TIMEOUT",
+                            stringOf(row.get("collector_id")), now);
+                }
+            }
             if (updated > 0) {
                 log.info("心跳超时离线 devices={} timeoutMs={}", updated, timeoutMs);
             }
-            for (Map<String, Object> row : targets) {
-                writeHistory(stringOf(row.get("device_id")), false, false, "HEARTBEAT_TIMEOUT",
-                        stringOf(row.get("collector_id")), now);
-            }
             return updated;
         } catch (Exception e) {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             log.warn("心跳超时扫描失败: {}", e.toString());
             return 0;
         }
@@ -256,7 +278,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
         String placeholders = String.join(",", Collections.nCopies(deviceIds.size(), "?"));
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT device_id, online, reachable, collector_id FROM device "
-                        + "WHERE device_id IN (" + placeholders + ")",
+                        + "WHERE device_id IN (" + placeholders + ") ORDER BY device_id FOR UPDATE",
                 deviceIds.toArray());
         Map<String, StatusSnapshot> result = new HashMap<>();
         for (Map<String, Object> row : rows) {
