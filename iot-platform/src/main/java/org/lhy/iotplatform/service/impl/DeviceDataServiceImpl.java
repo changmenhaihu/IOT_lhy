@@ -9,6 +9,7 @@ import org.lhy.iotplatform.deadletter.DeadLetterErrorType;
 import org.lhy.iotplatform.deadletter.DeadLetterRecord;
 import org.lhy.iotplatform.deadletter.DeadLetterStore;
 import org.lhy.iotplatform.entity.DeviceData;
+import org.lhy.iotplatform.ingest.IngestErrorClassifier;
 import org.lhy.iotplatform.ingest.IngestMessageValidator;
 import org.lhy.iotplatform.ingest.IngestQualityMonitor;
 import org.lhy.iotplatform.ingest.IngestValidationResult;
@@ -18,15 +19,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.net.ConnectException;
-import java.net.SocketTimeoutException;
-import java.sql.DataTruncation;
-import java.sql.SQLDataException;
-import java.sql.SQLException;
-import java.sql.SQLIntegrityConstraintViolationException;
-import java.sql.SQLNonTransientConnectionException;
-import java.sql.SQLTimeoutException;
-import java.sql.SQLTransientConnectionException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -150,7 +142,7 @@ public class DeviceDataServiceImpl
                     requeued++;
                 } else {
                     deadLetterStore.write(DeadLetterRecord.of(
-                            item.data(), attempts, classifyErrorType(e), rootMessage(e)));
+                            item.data(), attempts, IngestErrorClassifier.classify(e), rootMessage(e)));
                     deadLettered++;
                 }
             }
@@ -216,51 +208,11 @@ public class DeviceDataServiceImpl
     }
 
     private boolean isConnectionFailure(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof SQLException sqlException) {
-                String sqlState = sqlException.getSQLState();
-                if (sqlState != null && sqlState.startsWith("08")) {
-                    return true;
-                }
-            }
-            if (current instanceof SQLTransientConnectionException
-                    || current instanceof SQLNonTransientConnectionException
-                    || current instanceof SQLTimeoutException
-                    || current instanceof SocketTimeoutException
-                    || current instanceof ConnectException) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
-    }
-
-    private DeadLetterErrorType classifyErrorType(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            if (current instanceof DataTruncation
-                    || current instanceof SQLDataException
-                    || current instanceof SQLIntegrityConstraintViolationException) {
-                return DeadLetterErrorType.DATA;
-            }
-            if (current instanceof SQLException sqlException) {
-                String sqlState = sqlException.getSQLState();
-                if (sqlState != null && (sqlState.startsWith("22") || sqlState.startsWith("23"))) {
-                    return DeadLetterErrorType.DATA;
-                }
-            }
-            current = current.getCause();
-        }
-        return DeadLetterErrorType.UNKNOWN;
+        return IngestErrorClassifier.isConnectionFailure(throwable);
     }
 
     private String rootMessage(Throwable throwable) {
-        Throwable root = throwable;
-        while (root.getCause() != null && root.getCause() != root) {
-            root = root.getCause();
-        }
-        return root.getClass().getSimpleName() + ": " + root.getMessage();
+        return IngestErrorClassifier.rootMessage(throwable);
     }
 
     private record BufferedData(DeviceData data, int attempts) {

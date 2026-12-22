@@ -52,11 +52,15 @@ iot:
     retry-max-backoff-ms: 30000
     record-max-attempts: 3
     queue-capacity: 10000
-    dead-letter-dir: data/dead-letter
+    dead-letter-dir: data/dead-letter   # 死信写表失败时的 JSONL 降级目录
     quality:
       refresh-interval-ms: 30000
       negative-cache-ttl-ms: 5000
       summary-interval-ms: 60000
+  dead-letter:
+    max-replay-attempts: 5      # 人工重放次数上限，达到后熔断为 ABANDONED，拒绝再次重放
+    replay-batch-limit: 50      # 批量重放默认条数
+    max-replay-batch-limit: 200 # 批量重放条数硬上限
   security:
     token-ttl-seconds: 7200
     perm-cache-ttl-seconds: 1800

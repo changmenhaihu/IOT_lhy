@@ -11,6 +11,7 @@ public enum AuditModule {
     POINT("点位管理"),
     TASK("采集任务"),
     CONTROL("远程控制"),
+    DEAD_LETTER("入库死信"),
     USER("用户管理"),
     ROLE("角色管理"),
     PERMISSION("权限管理");

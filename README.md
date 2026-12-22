@@ -70,8 +70,9 @@ flowchart LR
 - 认证与会话：`POST /api/auth/login` 签发 Redis 不透明 Token（滑动过期，默认 7200s），支持登出、修改密码与当前用户信息查询；`/api/collector/config` 与登录接口为白名单
 - RBAC 权限控制：用户 / 角色 / 权限管理与绑定关系维护，BCrypt 密码存储，`@RequirePerm` 注解 + 拦截器校验权限；用户权限缓存 1800s，角色、权限或用户变更后主动失效
 - 操作审计：`@OperateLog` AOP 采集操作人、模块、动作、请求参数、响应结果、耗时与异常信息，经有界异步线程池写入 `sys_operate_log`（失败操作同样记录），支持分页筛选查询
-- 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入本地死信
+- 入库失败降级：连接类故障指数退避重试，数据类故障逐条隔离，单条重试 3 次仍失败写入死信表
 - 有界队列：默认容量 10000，溢出时最旧数据转入死信，避免内存无限增长
+- 死信重放与管理：死信落 MySQL `device_data_dead_letter`（写表失败降级 JSONL），提供分页检索、单条/批量人工重放与人工放弃；重放走独立通道直接幂等入库，失败只原地累加 `replayCount`，达上限熔断为 `ABANDONED`，不产生新死信、不回内存队列
 - 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用、`value` 非空且为有限数，未知/禁用设备点位或数值非法的数据在入队前丢弃并计数，不进入死信
 - 入库幂等去重：驱动采集时打点 `eventTime`（ISO-8601 UTC，一次采集批次共享同一时间），`device_data` 以 `(device_id, point_key, event_time)` 唯一索引 + `INSERT ... ON DUPLICATE KEY UPDATE` 保证 MQTT QoS1 重投/失败回队重试只落一条；缺 `eventTime` 的旧报文回退到接收时间（不拒收）；存量 NULL 由 `sql/07_dedup_event_time.sql` 按 id 派生唯一值回填后再加唯一索引
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
@@ -91,7 +92,8 @@ iot-project/
 │   ├── 05_command.sql               # device_command 控制指令生命周期表（幂等）
 │   ├── 06_contract.sql              # command:query 权限补授（幂等）
 │   ├── 07_dedup_event_time.sql      # device_data 加 event_time、回填存量、加幂等唯一索引（幂等）
-│   └── 08_device_status_history.sql # device_status_history 设备在线状态变更历史表（幂等）
+│   ├── 08_device_status_history.sql # device_status_history 设备在线状态变更历史表（幂等）
+│   └── 09_dead_letter.sql           # device_data_dead_letter 死信表 + 死信管理权限（幂等）
 ├── iot-platform/                    # 平台后端（Spring Boot Web）
 │   ├── src/main/java/org/lhy/iotplatform/
 │   │   ├── DataSubscriber.java              # MQTT 订阅入口：data / heartbeat / collector status / cmd ack
@@ -200,10 +202,11 @@ EMQX 管理控制台地址为 <http://localhost:18083>，默认账号 `admin` / 
 - `sql/05_command.sql`：创建 `device_command` 控制指令生命周期表（`command_id` 唯一、状态、尝试次数、重试/过期时间、迟到 ACK 标记、错误信息等）及 `idx_device_command_retry`、`idx_device_command_device_created` 索引。
 - `sql/07_dedup_event_time.sql`：为 `device_data` 幂等新增 `event_time DATETIME(3) NOT NULL`（采集事件时间），将存量 `NULL` 按主键 `id` 派生唯一值回填（避免相同默认值导致唯一索引冲突），再加唯一索引 `uk_device_point_event (device_id, point_key, event_time)`；已有旧库在启动新版平台/驱动前必须执行此脚本。
 - `sql/08_device_status_history.sql`：创建 `device_status_history` 表（设备 `online` 状态翻转历史：变更后状态、可达状态、离线原因、采集器 ID、变更时刻）及 `idx_device_status_history_device_time` 索引，幂等可重复执行。
+- `sql/09_dead_letter.sql`：创建 `device_data_dead_letter` 死信表（唯一键 `uk_dead_letter_device_point_event` 与 `device_data` 幂等键一致，含 `status`、`attempts`、`replay_count`、`last_error` 等重放治理字段）与 `idx_dead_letter_status_created`、`idx_dead_letter_device` 索引，并新增 `deadletter:view`、`deadletter:replay` 权限（admin 自动获得）；死信重放与管理接口依赖此脚本。
 
 ```bash
 # Git Bash / macOS / Linux
-for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql; do
+for f in sql/schema.sql sql/02_device_task.sql sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql sql/09_dead_letter.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -218,12 +221,13 @@ Get-Content ./sql/05_command.sql -Raw | docker exec -i my-mysql mysql -uroot -p1
 Get-Content ./sql/06_contract.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/07_dedup_event_time.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 Get-Content ./sql/08_device_status_history.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
+Get-Content ./sql/09_dead_letter.sql -Raw | docker exec -i my-mysql mysql -uroot -p123456
 ```
 
 已有旧库升级时，按需执行尚未应用的脚本（均可重复执行，不会影响已有数据）：
 
 ```bash
-for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql; do
+for f in sql/03_security.sql sql/04_device_status.sql sql/05_command.sql sql/06_contract.sql sql/07_dedup_event_time.sql sql/08_device_status_history.sql sql/09_dead_letter.sql; do
   docker exec -i my-mysql mysql -uroot -p123456 < "$f"
 done
 ```
@@ -251,7 +255,7 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
-示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、指令生命周期参数（`iot.command`：`ack-timeout-ms` 默认 5000、`max-attempts` 默认 3、`scan-interval-ms` 默认 1000、`ack-queue-capacity` 默认 1000）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、指令生命周期参数（`iot.command`：`ack-timeout-ms` 默认 5000、`max-attempts` 默认 3、`scan-interval-ms` 默认 1000、`ack-queue-capacity` 默认 1000）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、死信重放参数（`iot.dead-letter`：`max-replay-attempts` 默认 5、`replay-batch-limit` 默认 50、`max-replay-batch-limit` 默认 200）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
 
 安全模块新增 Redis 连接配置：
 
@@ -463,10 +467,12 @@ mvn test
 | `GET /api/devices/{deviceId}/data` | `data:view` |
 | `POST /api/devices/{deviceId}/points/{pointKey}/control` | `control:execute`（记录审计） |
 | `GET /api/commands/{commandId}` | `command:query` |
+| `GET /api/dead-letters`、`GET /api/dead-letters/{id}` | `deadletter:view` |
+| `POST /api/dead-letters/{id}/replay`、`POST /api/dead-letters/replay`、`POST /api/dead-letters/{id}/abandon` | `deadletter:replay`（记录审计） |
 | `GET /api/audit/logs` | `log:view` |
 | `GET /api/collector/config`、`POST /api/auth/login` | 白名单，无需 Token |
 
-内置角色：`admin`（超级管理员）拥有全部 30 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`、`command:query`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态（下发与查询权限已拆分），不能执行任何增删改与安全、审计查询。
+内置角色：`admin`（超级管理员）拥有全部 32 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`、`command:query`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态（下发与查询权限已拆分），不能执行任何增删改与安全、审计查询，也不能查看或处置死信。
 
 ### 设备管理
 
@@ -510,6 +516,11 @@ mvn test
 | POST | `/api/commands/{commandId}/cancel` | - | 需 `control:execute` 权限；仅 `SENT` 可取消，置 `CANCELLED`（`errorCode=CANCELLED`），返回更新后的状态 |
 | POST | `/api/commands/{commandId}/retry` | - | 需 `control:execute` 权限；仅 `FAILED/TIMEOUT/CANCELLED` 可重试，按原参数新建 `commandId` 并返回 `202` |
 | GET | `/api/devices/{deviceId}/status/history` | `page`/`size`（默认 1/20） | 需 `device:view` 权限；分页查询设备 `online` 状态翻转历史 |
+| GET | `/api/dead-letters` | `page`/`size`（默认 1/20）、`deviceId`、`errorType`、`status`（均可选） | 需 `deadletter:view` 权限；分页查询死信，按进入死信时间倒序；`status` 取 `PENDING/RESOLVED/ABANDONED`，`errorType` 取 `DATA/UNKNOWN/QUEUE_OVERFLOW`，非法值返回 `400` |
+| GET | `/api/dead-letters/{id}` | - | 需 `deadletter:view` 权限；查询死信详情，含 `attempts`、`replayCount`、`replayable`、`lastError` 与各时间戳；不存在返回 `404` |
+| POST | `/api/dead-letters/{id}/replay` | - | 需 `deadletter:replay` 权限；人工重放单条死信，返回 `202`；仅 `PENDING` 且未达重放上限可重放，否则 `409`；成功置 `RESOLVED`，失败原地累加 `replayCount`（耗尽则 `ABANDONED`），不新增死信行 |
+| POST | `/api/dead-letters/replay` | JSON 请求体（可选）：`{"ids":[1,2]}` 或 `{"deviceId":"sim-01","errorType":"DATA","limit":50}` | 需 `deadletter:replay` 权限；批量人工重放，返回 `202` 与 `requested/succeeded/failed/abandoned/skipped` 汇总；不传 `ids` 时按过滤条件取 `PENDING` 候选，`limit` 默认 50、上限 200 |
+| POST | `/api/dead-letters/{id}/abandon` | `reason`（可选） | 需 `deadletter:replay` 权限；人工放弃，置 `ABANDONED` 终态，后续重放一律 `409` |
 
 请求字段约定：
 
@@ -626,7 +637,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 
 - 报文必须是合法 JSON（`null`、空串、语法错误均拒绝），`deviceId` 非空，且与主题 `device/{deviceId}/data` 中的设备号一致；`pointKey` 缺失或空白时沿用兼容规则回落为 `value`；
 - 设备必须存在且启用，点位必须存在于该设备下且启用；主题/报文设备号不一致、未知设备、未知点位、禁用设备、禁用点位分别对应拒绝原因 `DEVICE_MISMATCH`、`UNKNOWN_DEVICE`、`UNKNOWN_POINT`、`DEVICE_DISABLED`、`POINT_DISABLED`，另有 `INVALID_JSON`、`INVALID_DEVICE_ID`、`REGISTRY_UNAVAILABLE`；
-- 被拒绝的数据在入队前丢弃，不写 `device_data`、不占用队列、不进入死信文件；日志按 `reason + deviceId + pointKey` 60 秒节流输出 WARN，并每 60 秒输出一次接收/拒绝汇总；
+- 被拒绝的数据在入队前丢弃，不写 `device_data`、不占用队列、不进入死信；日志按 `reason + deviceId + pointKey` 60 秒节流输出 WARN，并每 60 秒输出一次接收/拒绝汇总；
 - 判定基于内存注册表快照（启动加载 + 默认每 30 秒刷新 + 管理接口增删改提交后立即刷新），正常报文不查询数据库；快照未命中时回源数据库一次，无效结果进入默认 5 秒的短 TTL 负缓存，回源失败按 `REGISTRY_UNAVAILABLE` 拒绝；
 - 校验只发生在接收时刻，已入队的数据不会因之后禁用点位而回溯丢弃；删除设备或点位不会删除历史数据。
 
@@ -636,7 +647,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - **半双工保护**：Modbus 总线在同一时刻只允许一个请求，采集线程与指令执行线程（`command-handler` 单线程有界队列）共用 `ReentrantLock`，避免读写交错导致响应错乱。
 - **消息可靠性**：数据上报与控制指令均使用 QoS 1，订阅端 `cleanSession=false`，Broker 与客户端重连后可恢复订阅关系（at-least-once 语义）；驱动对终态指令结果做进程内短时幂等缓存，抵消 MQTT 重投导致的重复写寄存器。
 - **首次连接重试**：驱动启动时若 Broker 刚监听端口但 MQTT 协议栈尚未就绪（典型如 Testcontainers/Compose 中 EMQX 容器已 `started` 但握手失败报 `Connection lost / EOFException`），首次连接按指数退避重试（默认 5 次、500ms→5s 封顶）而非立即失败；每次重试重建客户端与线程池以隔离半连接状态，成功路径仅订阅与发布一次状态；重试耗尽后抛出最后一次异常，交由 Spring 上下文启动失败处理。该机制只作用于首次连接，建连成功后的断线仍由 Paho `automaticReconnect` 处理。
-- **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `data/dead-letter/yyyy-MM-dd.jsonl` 死信文件，避免脏数据阻塞流水线。
+- **入库可靠性**：批量插入由 `TransactionTemplate` 保证原子性；连接类异常整批回队并按 1s→30s 指数退避重试，期间不访问数据库；数据类异常降级为逐条写入，单条重试 3 次后写入 `device_data_dead_letter` 死信表，避免脏数据阻塞流水线。
+- **死信治理与防循环**：死信主存储为 MySQL，唯一键 `(device_id, point_key, event_time)` 与 `device_data` 幂等键一致，同一条数据重复失败只 UPSERT 同一行（`attempts` 取历史最大值），不会无限堆积；写表失败时降级追加 `data/dead-letter/yyyy-MM-dd.jsonl`，保证数据库故障期间死信不丢。重放由人工触发，走独立事务直接调用幂等单行插入，**不经内存缓冲队列**，因此不会触发 `QUEUE_OVERFLOW` 二次死信；重放前用 `WHERE status='PENDING' AND replay_count < max` 条件更新原子抢占额度，失败只更新当前行的 `lastError/replayCount`，达上限（默认 5）转 `ABANDONED` 终态并拒绝后续重放。入库侧 UPSERT 刻意不改写 `status` 与 `replay_count`，因此 `RESOLVED`/`ABANDONED` 终态不会被后续失败复活——这是"重放失败 → 新死信 → 再重放"循环被彻底切断的关键。
 - **入库质量检查**：MQTT 回调线程只读取不可变内存快照，不逐条查库；设备或点位变更在管理事务提交后触发快照刷新，变更立即生效。质量拒绝与持久化失败严格分离：未知/禁用数据属于契约违规，直接丢弃并计入质量统计；死信仅用于“数据合法但落库失败、可重放”的场景。
 - **配置驱动采集**：平台以数据库为准生成配置快照；驱动定时轮询并按版本号热更新任务，新增设备或任务无需重启驱动。
 - **管理一致性**：设备、点位、任务的创建/更新/删除均使用事务；唯一键冲突返回 `409`，删除设备默认保护子资源，`cascade=true` 时才级联清理。
@@ -659,10 +671,10 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 分页已覆盖设备 / 点位 / 任务 / 用户 / 角色 / 权限 / 审计日志全部列表接口（统一 `PageResult`），但仅支持 page/size，暂不支持按名称 / 状态等条件筛选；成功响应统一包裹为 `ApiResponse`、错误响应为 `ApiError`（驱动配置与文档端点除外）；
 - 审计日志为异步落库、失败只告警（极端故障可能丢失个别日志），暂无归档清理策略；被权限拦截的 `403` 与登录失败不写审计；
 - 设备在线/离线状态除 `device` 表最近快照外，`device_status_history` 记录每次 `online` 翻转（上线/离线）的历史，可分页查询；但无阈值告警与通知，也不记录 `reachable` 的中间变化（仅在线状态翻转时落一条）；采集器状态时间戳由驱动生成，跨主机部署时需保证驱动与平台时钟同步，否则可能误判迟到状态；
-- 死信存储已抽象为 `DeadLetterStore` 接口（记录模型 `DeadLetterRecord` + 原因分类 `DeadLetterErrorType`），默认实现 `JsonlDeadLetterStore` 写本地 JSONL（`data/dead-letter/`），入库链路只依赖接口；后续可替换为数据库 / 对象存储实现以支撑重放与管理接口，但暂无自动重放与死信管理接口；
+- 死信存储已抽象为 `DeadLetterStore` 接口（记录模型 `DeadLetterRecord` + 原因分类 `DeadLetterErrorType`），主实现 `MysqlDeadLetterStore` 写 `device_data_dead_letter`，写表失败降级 `JsonlDeadLetterStore`；已提供分页检索、单条/批量人工重放与人工放弃接口，但**无自动定时重放**（需人工触发），降级到 JSONL 的死信也**暂无自动导回工具**，需人工处理；死信表暂无归档清理策略；
 - 入库语义为 at-least-once，但以 `(device_id, point_key, event_time)` 唯一索引实现幂等，MQTT 重投不会重复落库；`eventTime` 依赖驱动时钟，跨主机部署需保证驱动与平台时钟同步，且采集周期需大于时间精度（毫秒），同一设备点位同一毫秒内多次采集仍会合并为一条；
 - 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
-- 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库回退/死信等场景的业务集成测试。
+- 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）、死信重放集成测试（同键去重、重放成功 / 失败不新增死信行、额度耗尽熔断、终态不被复活、分页与权限）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库连接故障回队与批量降级的业务集成测试。
 
 后续规划：
 
@@ -682,7 +694,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 设备状态变更历史：`device_status_history` 记录 `online` 翻转并提供分页查询（`sql/08_device_status_history.sql`）
 - [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
 - [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
-- [ ] 死信数据重放与管理接口
+- [x] 死信数据重放与管理接口：MySQL 死信表 + JSONL 降级、分页检索、人工单条/批量重放与放弃、重放次数熔断防循环（`sql/09_dead_letter.sql`）
 - [x] OpenAPI 3 接口文档（springdoc + Swagger UI，白名单可达）
 - [x] API 契约冻结：统一成功响应 `ApiResponse` + 错误体 `ApiError`、全列表接口分页 `PageResult`、指令查询权限 `command:query` 拆分
 - [ ] JWT 无状态鉴权（当前为 Redis Token 会话，可即时吊销，暂不替换）
