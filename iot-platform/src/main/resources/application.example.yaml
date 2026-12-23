@@ -61,6 +61,20 @@ iot:
     max-replay-attempts: 5      # 人工重放次数上限，达到后熔断为 ABANDONED，拒绝再次重放
     replay-batch-limit: 50      # 批量重放默认条数
     max-replay-batch-limit: 200 # 批量重放条数硬上限
+  websocket:
+    enabled: true                 # 关闭后不注册 /ws/dashboard 端点
+    path: /ws/dashboard
+    allowed-origins: []           # 默认仅放行同源请求；跨域前端配置域名白名单，"*" 放开全部（仅限开发）
+    auth-timeout-ms: 5000         # 未带 query token 时等待首帧 auth 的时限，超时以 4002 关闭
+    max-sessions: 200             # 会话数上限，超出握手返回 503
+    send-time-limit-ms: 10000     # 单次发送阻塞上限，超时断开慢客户端
+    send-buffer-size-bytes: 524288 # 单会话待发缓冲上限，超出断开慢客户端
+    session-check-interval-ms: 60000 # 已建连会话 token/权限复核间隔，失效以 4003 关闭
+    session-idle-timeout-ms: 120000 # 容器级会话空闲超时，空闲连接由容器断开；<=0 沿用容器默认
+    push-core-size: 2             # 推送线程池核心线程数
+    push-max-size: 4              # 推送线程池最大线程数
+    push-queue-capacity: 2000     # 推送队列容量，满则丢弃计数，不阻塞业务线程
+    max-text-message-bytes: 8192  # 上行控制帧大小上限
   security:
     token-ttl-seconds: 7200
     perm-cache-ttl-seconds: 1800

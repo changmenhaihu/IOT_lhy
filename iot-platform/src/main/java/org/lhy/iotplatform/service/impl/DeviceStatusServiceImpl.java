@@ -9,11 +9,14 @@ import org.lhy.iotplatform.dto.security.PageRequest;
 import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.dto.status.CollectorStatusEvent;
 import org.lhy.iotplatform.dto.status.HeartbeatUpdate;
+import org.lhy.iotplatform.dto.dashboard.DeviceStatusPayload;
 import org.lhy.iotplatform.entity.CollectorStatus;
 import org.lhy.iotplatform.entity.DeviceStatusHistory;
+import org.lhy.iotplatform.event.DeviceStatusChangedEvent;
 import org.lhy.iotplatform.mapper.CollectorStatusMapper;
 import org.lhy.iotplatform.mapper.DeviceStatusHistoryMapper;
 import org.lhy.iotplatform.service.DeviceStatusService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -122,6 +125,7 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
     private final CollectorStatusMapper collectorStatusMapper;
     private final DeviceStatusHistoryMapper deviceStatusHistoryMapper;
     private final DeviceStatusProperties properties;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -318,6 +322,9 @@ public class DeviceStatusServiceImpl implements DeviceStatusService {
         } catch (Exception e) {
             log.warn("记录设备状态变更历史失败 deviceId={} online={}: {}", deviceId, online, e.toString());
         }
+        // 状态翻转已发生，历史写入失败也不影响看板推送；监听器 AFTER_COMMIT 保证提交后才下发
+        eventPublisher.publishEvent(new DeviceStatusChangedEvent(new DeviceStatusPayload(
+                deviceId, online, reachable, reason, collectorId, changedAt)));
     }
 
     @Override

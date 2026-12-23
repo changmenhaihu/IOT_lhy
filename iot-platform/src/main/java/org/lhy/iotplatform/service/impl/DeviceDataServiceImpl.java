@@ -9,12 +9,14 @@ import org.lhy.iotplatform.deadletter.DeadLetterErrorType;
 import org.lhy.iotplatform.deadletter.DeadLetterRecord;
 import org.lhy.iotplatform.deadletter.DeadLetterStore;
 import org.lhy.iotplatform.entity.DeviceData;
+import org.lhy.iotplatform.event.RealtimeDataEvent;
 import org.lhy.iotplatform.ingest.IngestErrorClassifier;
 import org.lhy.iotplatform.ingest.IngestMessageValidator;
 import org.lhy.iotplatform.ingest.IngestQualityMonitor;
 import org.lhy.iotplatform.ingest.IngestValidationResult;
 import org.lhy.iotplatform.mapper.DeviceDataMapper;
 import org.lhy.iotplatform.service.DeviceDataService;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,6 +48,7 @@ public class DeviceDataServiceImpl
     private final TransactionTemplate transactionTemplate;
     private final IngestMessageValidator messageValidator;
     private final IngestQualityMonitor qualityMonitor;
+    private final ApplicationEventPublisher eventPublisher;
 
     private int consecutiveFailures;
     private volatile long nextAttemptAt;
@@ -76,6 +79,8 @@ public class DeviceDataServiceImpl
             List<DeviceData> rows = batch.stream().map(BufferedData::data).toList();
             transactionTemplate.executeWithoutResult(
                     status -> baseMapper.insertIgnoreBatch(rows));
+            // 事务已提交，推送看板；监听器 AFTER_COMMIT + fallbackExecution 保证无事务时也执行
+            eventPublisher.publishEvent(new RealtimeDataEvent(rows));
             if (consecutiveFailures > 0) {
                 log.info("批量入库恢复，此前连续失败 {} 次", consecutiveFailures);
             }
@@ -122,17 +127,20 @@ public class DeviceDataServiceImpl
         int success = 0;
         int requeued = 0;
         int deadLettered = 0;
+        List<DeviceData> succeeded = new ArrayList<>();
 
         for (int i = 0; i < batch.size(); i++) {
             BufferedData item = batch.get(i);
             try {
                 baseMapper.insertIgnoreOne(item.data());
                 success++;
+                succeeded.add(item.data());
             } catch (Exception e) {
                 if (isConnectionFailure(e)) {
                     List<BufferedData> remaining = new ArrayList<>(batch.subList(i, batch.size()));
                     handleConnectionFailure(remaining, e, "逐条降级");
                     log.warn("逐条降级中断，已完成 {} 条", success);
+                    publishRealtime(succeeded);
                     return;
                 }
 
@@ -150,6 +158,16 @@ public class DeviceDataServiceImpl
 
         log.error("批量入库失败，逐条降级完成 success={} requeued={} deadLettered={} 队列积压 {} batchError={}",
                 success, requeued, deadLettered, queueDepth(), rootMessage(batchError));
+        publishRealtime(succeeded);
+    }
+
+    /**
+     * 推送已成功入库的数据；无成功条数时不发布，避免空消息。
+     */
+    private void publishRealtime(List<DeviceData> succeeded) {
+        if (!succeeded.isEmpty()) {
+            eventPublisher.publishEvent(new RealtimeDataEvent(succeeded));
+        }
     }
 
     private void enqueue(BufferedData item) {

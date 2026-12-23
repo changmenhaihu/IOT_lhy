@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.lhy.iotplatform.config.WebSocketProperties;
 import org.lhy.iotplatform.dto.ApiError;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpMethod;
@@ -38,6 +39,7 @@ public class AuthFilter implements Filter {
 
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
+    private final WebSocketProperties webSocketProperties;
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
@@ -85,6 +87,11 @@ public class AuthFilter implements Filter {
             return true;
         }
         if (COLLECTOR_CONFIG_PATH.equals(path) && HttpMethod.GET.matches(method)) {
+            return true;
+        }
+        // WebSocket 握手是普通 GET，浏览器无法带 Authorization 头；
+        // 鉴权由 DashboardHandshakeInterceptor（query token）或首帧 auth 完成，此处放行。
+        if (HttpMethod.GET.matches(method) && path.equals(webSocketProperties.getPath())) {
             return true;
         }
         // OpenAPI 文档与 Swagger UI 静态资源：仅 GET 放行，便于查看接口契约

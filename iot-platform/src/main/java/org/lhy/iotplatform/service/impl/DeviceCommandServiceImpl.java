@@ -16,12 +16,14 @@ import org.lhy.iotplatform.dto.security.PageResult;
 import org.lhy.iotplatform.entity.Device;
 import org.lhy.iotplatform.entity.DeviceCommand;
 import org.lhy.iotplatform.entity.DevicePoint;
+import org.lhy.iotplatform.event.CommandStatusChangedEvent;
 import org.lhy.iotplatform.exception.ApiException;
 import org.lhy.iotplatform.mapper.DeviceCommandMapper;
 import org.lhy.iotplatform.service.DeviceCommandService;
 import org.lhy.iotplatform.service.DeviceManagementService;
 import org.lhy.iotplatform.validation.PointValueValidator;
 import org.lhy.iotplatform.validation.TaskCoverageValidator;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -185,6 +187,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
     private final DeviceManagementService deviceManagementService;
     private final CommandPublisher commandPublisher;
     private final CommandProperties properties;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public PointControlResponse sendCommand(String deviceId, String pointKey, BigDecimal value) {
@@ -233,6 +236,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
             markInitialPublishFailed(commandId);
         }
         log.info("控制指令已受理 commandId={} device={} point={} value={}", commandId, deviceId, pointKey, value);
+        publishCommandStatus(commandId, now);
         return new PointControlResponse(commandId, deviceId, pointKey, value, STATUS_SENT, 1,
                 "device/" + deviceId + "/cmd");
     }
@@ -281,6 +285,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
             throw ApiException.conflict("指令状态已变化，取消失败: " + command.getCommandId());
         }
         log.info("控制指令已取消 commandId={} device={}", command.getCommandId(), command.getDeviceId());
+        publishCommandStatus(command.getCommandId(), now);
     }
 
     @Override
@@ -387,6 +392,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
                                 + "previousStatus={} retryable={}",
                         commandId, event.deviceId(), event.collectorId(), ackStatus, event.attempt(),
                         currentStatus, event.retryable());
+                publishCommandStatus(commandId, receivedAt);
                 return;
             }
         }
@@ -458,6 +464,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
             log.warn("控制指令重试发布失败 commandId={} device={} attempt={}: {}",
                     command.getCommandId(), command.getDeviceId(), newAttempt, e.toString());
         }
+        publishCommandStatus(command.getCommandId(), sendNow);
         return true;
     }
 
@@ -469,6 +476,7 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
         if (updated > 0) {
             log.info("控制指令超时 commandId={} device={} attempts={}",
                     command.getCommandId(), command.getDeviceId(), command.getAttempt());
+            publishCommandStatus(command.getCommandId(), now);
             return true;
         }
         return false;
@@ -507,6 +515,20 @@ public class DeviceCommandServiceImpl implements DeviceCommandService {
     private DeviceCommand findCommand(String commandId) {
         return deviceCommandMapper.selectOne(new LambdaQueryWrapper<DeviceCommand>()
                 .eq(DeviceCommand::getCommandId, commandId));
+    }
+
+    /**
+     * 状态落库后重读并推送看板，复用 REST 指令状态 DTO 保证口径一致；推送失败不影响主流程。
+     */
+    private void publishCommandStatus(String commandId, LocalDateTime changedAt) {
+        try {
+            DeviceCommand latest = findCommand(commandId);
+            if (latest != null) {
+                eventPublisher.publishEvent(new CommandStatusChangedEvent(toStatusResponse(latest), changedAt));
+            }
+        } catch (Exception e) {
+            log.warn("推送指令状态到看板失败 commandId={}: {}", commandId, e.toString());
+        }
     }
 
     private String errorCode(CommandAckEvent event) {

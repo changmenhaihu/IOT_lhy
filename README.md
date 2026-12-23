@@ -76,6 +76,7 @@ flowchart LR
 - 入库质量检查：校验主题与报文 `deviceId` 一致、设备与点位存在且启用、`value` 非空且为有限数，未知/禁用设备点位或数值非法的数据在入队前丢弃并计数，不进入死信
 - 入库幂等去重：驱动采集时打点 `eventTime`（ISO-8601 UTC，一次采集批次共享同一时间），`device_data` 以 `(device_id, point_key, event_time)` 唯一索引 + `INSERT ... ON DUPLICATE KEY UPDATE` 保证 MQTT QoS1 重投/失败回队重试只落一条；缺 `eventTime` 的旧报文回退到接收时间（不拒收）；存量 NULL 由 `sql/07_dedup_event_time.sql` 按 id 派生唯一值回填后再加唯一索引
 - 历史数据查询：按设备、时间范围过滤，条数上限 500
+- 实时看板 WebSocket 推送：`/ws/dashboard` 下发 `data`（入库成功的实时数据点）、`device_status`（`online` 翻转）、`command_status`（指令受理/ACK/超时/取消/重试）三类消息；默认全量订阅，可按 `deviceIds` 与 `types` 收窄；复用既有权限裁剪可订阅主题，支持 query token 与首帧 auth 两种鉴权，推送线程池与业务线程隔离、慢客户端超限自动断开
 - 半双工通道保护：`ReentrantLock` 保证采集与写入串行执行
 
 ## 项目结构
@@ -100,6 +101,8 @@ iot-project/
 │   │   ├── command/                         # CommandPublisher（指令发布端）、CommandAckIngestor（ACK 校验与有界队列异步消费）
 │   │   ├── status/                          # DeviceStatusIngestor：状态校验、按设备合并、单线程异步消费
 │   │   ├── ingest/                          # 入库质量：设备点位注册表、报文校验、拒绝统计
+│   │   ├── ws/                              # 实时看板 WebSocket：握手鉴权、会话注册表、订阅过滤、推送服务与事件桥接
+│   │   ├── event/                           # 领域事件：配置变更、实时数据、设备状态翻转、指令状态变更
 │   │   ├── security/                        # AuthFilter / PermissionInterceptor / TokenService / SecurityConfig
 │   │   ├── audit/                           # @OperateLog 切面、异步写入器、审计模块枚举与 DTO
 │   │   ├── annotation/                      # @RequirePerm / @OperateLog
@@ -140,6 +143,7 @@ iot-project/
 │   │   │   ├── command/                     # 指令下发 / ACK 消息、ACK 事件与状态响应 DTO
 │   │   │   ├── management/                  # 管理接口请求 DTO
 │   │   │   ├── status/                      # HeartbeatMessage / CollectorStatusMessage / 更新与事件 DTO
+│   │   │   ├── dashboard/                   # 看板推送体：实时数据点与设备状态翻转
 │   │   │   └── security/                    # 登录 / 用户 / 角色 / 权限 / 审计 DTO
 │   │   ├── entity/                          # Device / DevicePoint / CollectionTask / DeviceData / CollectorStatus / DeviceCommand / Sys*
 │   │   └── mapper/                          # MyBatis-Plus Mapper（Device* / CollectorStatus / DeviceCommand / Sys*）
@@ -255,7 +259,7 @@ cp modbus-driver/src/main/resources/application.example.yaml modbus-driver/src/m
 
 `iot-platform` 的示例配置通过 `MYSQL_ROOT_PASSWORD` 环境变量读取数据库密码，未设置时默认使用 `123456`，与 `.env.example` 保持一致。
 
-示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、指令生命周期参数（`iot.command`：`ack-timeout-ms` 默认 5000、`max-attempts` 默认 3、`scan-interval-ms` 默认 1000、`ack-queue-capacity` 默认 1000）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、死信重放参数（`iot.dead-letter`：`max-replay-attempts` 默认 5、`replay-batch-limit` 默认 50、`max-replay-batch-limit` 默认 200）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
+示例配置还包含 `iot` 节点，用于覆盖 MQTT 连接参数、入库策略（Broker 地址、主题、客户端 ID、批量大小、重试退避、队列容量、死信目录等）、设备状态参数（`iot.device-status`：`heartbeat-timeout-ms` 默认 30000、`check-interval-ms` 默认 5000、`queue-capacity` 默认 10000、`batch-size` 默认 200）、指令生命周期参数（`iot.command`：`ack-timeout-ms` 默认 5000、`max-attempts` 默认 3、`scan-interval-ms` 默认 1000、`ack-queue-capacity` 默认 1000）、入库质量参数（`iot.ingest.quality`：注册表刷新间隔、未命中负缓存 TTL、汇总日志间隔）、死信重放参数（`iot.dead-letter`：`max-replay-attempts` 默认 5、`replay-batch-limit` 默认 50、`max-replay-batch-limit` 默认 200）、实时看板 WebSocket 参数（`iot.websocket`：`enabled` 默认 true、`path` 默认 `/ws/dashboard`、`auth-timeout-ms` 默认 5000、`max-sessions` 默认 200、`send-time-limit-ms` 默认 10000、`send-buffer-size-bytes` 默认 524288、`session-check-interval-ms` 默认 60000、推送线程池 `push-core-size`/`push-max-size`/`push-queue-capacity` 默认 2/4/2000、`max-text-message-bytes` 默认 8192）、安全参数（`iot.security`：Token 滑动过期 `token-ttl-seconds` 默认 7200、权限缓存 `perm-cache-ttl-seconds` 默认 1800）与审计线程池参数（`iot.audit`：`core-size` 默认 2、`max-size` 默认 8、`queue-capacity` 默认 200，队列满时由调用线程执行）。
 
 安全模块新增 Redis 连接配置：
 
@@ -397,13 +401,14 @@ mvn test
 - `DeviceStatusIntegrationTest` 与 `DeviceStatusIngestorTest` 覆盖：心跳上线 / 可达性 / 超时离线、采集器 retained 状态与时间戳乱序丢弃、`LWT` / `SHUTDOWN` 下线、禁用 / 重新启用 / 删除边界，以及心跳按设备合并仅保留最新；驱动侧 `MqttGatewayTest` / `MqttGatewayIntegrationTest` / `HeartbeatPublisherTest` / `CollectorTaskExecutorTest` 覆盖 `collectorId` 校验、LWT 遗嘱与 retained 状态发布、心跳报文、采集健康跟踪与停机发布 `SHUTDOWN`；
 - `CommandAckIngestorTest`、`DeviceCommandIntegrationTest` 与 `DataSubscriberTest` 覆盖：控制接口 `202` 受理与 MQTT 下发、MQTT `SUCCESS` ACK 与重复/陈旧 ACK 忽略、无 ACK 重试至 `TIMEOUT` 及迟到 ACK 覆盖（`lateAck=true`、保留 `timeoutAt`）、可重试失败记录并触发重试、永久失败与达到最大尝试次数终止、ACK 入队校验与队列满恢复、控制权限与参数校验边界；驱动侧 `CommandHandlerTest` 与 `MqttGatewayIntegrationTest` 覆盖 `command-handler` 线程执行、ACK 发布、驱动幂等缓存与 TTL、过期指令及错误分类（永久失败 / 可重试失败）；
 - 测试容器与 Compose 的 `3307/1883` 端口、`iot-project_mysql-data` 数据卷相互独立，测试结束后由 Testcontainers Ryuk 自动清理；
+- `DashboardWebSocketIntegrationTest` 以 `RANDOM_PORT` 启动真实 servlet 容器并用 `StandardWebSocketClient` 建连，覆盖握手 `401`/`403`、query token 与首帧 auth、认证超时 `4002` 关闭、按设备与主题订阅过滤、`data`/`device_status`/`command_status` 端到端推送，以及容器空闲超时与文本缓冲参数生效断言；该上下文用 `@MockBean` 屏蔽 `DataSubscriber`，避免与共享上下文争用同一 MQTT `clientId`，业务入口直接调用服务方法（与 MQTT 回调同一链路）；`ws` 包下单元测试覆盖会话权限裁剪、过滤集合语义、慢客户端缓冲超限断开且不阻塞其他会话、推送分组与队列满丢弃计数、控制帧协议边界、回滚不推/提交后才推/无事务 fallback 的事务语义、传输异常清理与停机会话清理、Origin 默认同源与容器参数配置；
 - 只跑不依赖 Docker 的单元测试时可显式指定类，例如 `mvn -q -Dtest=IngestMessageValidatorTest test`。
 
 ## API 说明
 
 管理接口成功时直接返回实体 JSON（不额外包裹 `code/message/data`）；失败时由全局异常处理统一返回 `ApiError`。
 
-认证方式：除白名单 `POST /api/auth/login` 与 `GET /api/collector/config` 外，所有接口需携带请求头 `Authorization: Bearer <token>`（也兼容直接传 token）。未携带或 Token 失效返回 `401`，权限不足返回 `403`，Redis 不可用返回 `503`，响应体仍为 `ApiError`。Token 为随机不透明字符串，服务端在 Redis 中保存会话（`token:{token}`），滑动续期 7200s；登出、修改密码、禁用或删除用户时对应 Token 立即失效。
+认证方式：除白名单 `POST /api/auth/login` 与 `GET /api/collector/config` 外，所有接口需携带请求头 `Authorization: Bearer <token>`（也兼容直接传 token）。未携带或 Token 失效返回 `401`，权限不足返回 `403`，Redis 不可用返回 `503`，响应体仍为 `ApiError`。Token 为随机不透明字符串，服务端在 Redis 中保存会话（`token:{token}`），滑动续期 7200s；登出、修改密码、禁用或删除用户时对应 Token 立即失效。WebSocket 握手路径 `/ws/dashboard` 也在 `AuthFilter` 白名单内（浏览器无法自定义请求头），其鉴权由握手拦截器的 query token 或首帧 auth 完成，详见「实时看板 WebSocket」。
 
 ### API 文档（OpenAPI 3 / Swagger UI）
 
@@ -471,6 +476,7 @@ mvn test
 | `POST /api/dead-letters/{id}/replay`、`POST /api/dead-letters/replay`、`POST /api/dead-letters/{id}/abandon` | `deadletter:replay`（记录审计） |
 | `GET /api/audit/logs` | `log:view` |
 | `GET /api/collector/config`、`POST /api/auth/login` | 白名单，无需 Token |
+| `GET /ws/dashboard`（WebSocket 握手） | `AuthFilter` 放行；由握手 query token 或首帧 auth 鉴权，主题按 `data:view`/`device:view`/`command:query` 裁剪 |
 
 内置角色：`admin`（超级管理员）拥有全部 32 项权限；`operator`（操作员）拥有 `device:view`、`point:view`、`task:view`、`data:view`、`control:execute`、`command:query`，可查看设备 / 点位 / 任务 / 历史数据，下发控制指令并查询指令执行状态（下发与查询权限已拆分），不能执行任何增删改与安全、审计查询，也不能查看或处置死信。
 
@@ -607,6 +613,55 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - "仅覆盖一次"的真实机制：不是靠 attempt 条件，而是靠**状态机终态隔离**——`TIMEOUT → SUCCESS/FAILED` 后进入终态，后续所有 ACK（无论 attempt）都落在 else 分支被忽略，因此 `ackedAt` 与 `lateAck=1` 只会写入一次。终态重复 ACK、陈旧 attempt 的失败 ACK、主题与报文 `deviceId` 不一致或未知 `commandId` 的 ACK 均被忽略。
 - 离线设备策略：`lenient`（默认）不做 fail-fast，仍按 ACK 超时与最大尝试次数推进；`strict` 模式在 `sendCommand` 校验阶段检测设备 `online`，离线即 `409` 拒绝且不创建指令记录。驱动未刷新配置、通道忙或设备不可达等场景由 ACK 或超时体现。
 
+## 实时看板 WebSocket
+
+仅提供后端推送能力，不含任何前端实现。端点 `GET /ws/dashboard`（升级为 WebSocket），由 `iot.websocket.path` 配置。
+
+### 鉴权
+
+浏览器原生 WebSocket 无法自定义请求头，因此提供两种等价方式：
+
+1. **query token**：`ws://host:port/ws/dashboard?token=<登录返回的 token>`，握手期即校验，失败直接返回 `401`（token 无效）/ `403`（无任何看板权限）/ `503`（会话数达上限或认证服务不可用），不建立连接。
+2. **首帧 auth**：不带 token 建连后，在 `iot.websocket.auth-timeout-ms`（默认 5000ms）内发送 `{"type":"auth","token":"..."}`；超时未认证由服务端以 `4002` 关闭，认证失败以 `4001` 关闭。对 token 落 URL/访问日志敏感的场景用此方式。
+
+握手同时做 Origin 校验：`allowed-origins` 默认为空，**仅放行同源请求**；跨域前端需显式配置域名白名单（如 `["https://dash.example.com"]`），`"*"` 放开全部，仅限开发环境。生产部署建议 HTTPS/wss。
+
+可订阅主题复用既有权限，不新增权限种子：`data` → `data:view`，`device_status` → `device:view`，`command_status` → `command:query`。会话只能收到自身权限允许的主题；已建连会话按 `session-check-interval-ms`（默认 60s）复核 token 与权限，失效以 `4003` 关闭，权限收窄即时生效。
+
+### 下行信封
+
+所有下行消息统一为 `{"type":..., "timestamp":<epoch 毫秒>, "payload":{...}}`。
+
+| type | 触发时机 | payload |
+| --- | --- | --- |
+| `welcome` | 认证成功 | `sessionId`、`username`、`allowedTopics`、当前 `deviceIds`/`topics` 过滤 |
+| `data` | 一批数据**成功入库后**（含逐条降级中成功的部分），按 `deviceId` 分组下发 | `deviceId`、`items[{deviceId,pointKey,value,eventTime,receivedAt}]` |
+| `device_status` | `online` 真正翻转（心跳上线、采集器离线、禁用、心跳超时），与状态历史同源 | `deviceId`、`online`、`reachable`、`offlineReason`、`collectorId`、`changedAt` |
+| `command_status` | 指令受理、ACK、迟到 ACK、超时、取消、重试递增 attempt | 复用 `GET /api/commands/{commandId}` 的响应结构 |
+| `subscribed` / `unsubscribed` | 订阅变更回执 | 变更后的 `deviceIds`、`topics` |
+| `pong` | 回应 `ping` | `{}` |
+| `error` | 协议或权限错误 | `code`、`message` |
+
+### 上行控制帧
+
+```json
+{"type":"auth","token":"<token>"}
+{"type":"subscribe","deviceIds":["sim-01"],"types":["data","device_status"]}
+{"type":"unsubscribe","deviceIds":["sim-01"]}
+{"type":"ping"}
+```
+
+过滤语义：`deviceIds`/`topics` **缺省（不传）表示该维度不变**，**空数组表示重置为不过滤**，非空数组在 `subscribe` 时取并集、`unsubscribe` 时取差集。两个维度都为空即默认全量订阅。未知主题或越权主题返回 `error`（`code=BAD_SUBSCRIPTION`）且不改动既有过滤。
+
+### 可靠性与背压
+
+- 业务侧只发布领域事件，监听器统一 `AFTER_COMMIT`（`fallbackExecution=true`）：**事务提交后才推**，回滚不推；无事务场景（入库 flush 已提交、指令扫描）照常执行。
+- 推送走独立线程池（`push-core-size`/`push-max-size`/`push-queue-capacity`），队列满即丢弃并累计计数、节流告警，**绝不阻塞 MQTT 回调线程或入库 flush**。
+- 单会话由 `ConcurrentWebSocketSessionDecorator` 保护：发送耗时超 `send-time-limit-ms`（默认 10s）或待发缓冲超 `send-buffer-size-bytes`（默认 512KB）即判定会话不可靠并主动断开，避免慢客户端拖垮全局。
+- 容器级空闲超时 `session-idle-timeout-ms`（默认 120s）：空闲连接由容器断开；上行文本帧缓冲上限 `max-text-message-bytes`（默认 8KB）。
+- 优雅停机：应用停机时 `@PreDestroy` 以 `1001 GOING_AWAY` 关闭全部看板会话并清空注册表，推送线程池由 Spring 生命周期关闭。
+- 无会话连接时跳过序列化，零开销。
+
 ## MQTT 主题约定
 
 | 主题 | 方向 | Payload 示例 |
@@ -660,6 +715,7 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - **认证与权限**：Token 为不透明 UUID 会话而非 JWT，服务端可通过 `user:tokens:{userId}` 反向索引一键注销某用户全部会话；Token 中不保存权限快照，用户权限按需从 `perm:user:{userId}` 缓存读取，缓存未命中才回源数据库（仅启用权限），角色 / 权限 / 用户变更时主动删除受影响缓存，避免权限变更后仍使用旧权限；缺少或无效 Token 返回 `401`，权限不足返回 `403`，Redis 故障返回 `503`，不泄露内部异常。
 - **操作审计**：`@OperateLog` 切面在控制器方法前后采集信息，业务线程只组装 `AuditLogDTO` 并提交给 `ThreadPoolTaskExecutor`（核心 2 / 最大 8 / 队列 200，拒绝策略 CallerRunsPolicy，停机等待任务完成），由独立线程写入 `sys_operate_log`；`logId` 唯一索引保证重试幂等，写入异常只记日志不影响业务结果；请求参数与响应结果超长截断，避免大报文撑爆表。
 - **MapStruct 对象转换**：审计日志 DTO→实体→响应、用户实体→用户响应通过 MapStruct 编译期生成映射实现（`maven-compiler-plugin` 配置 Lombok、lombok-mapstruct-binding、mapstruct-processor 注解处理器），实体不返回密码字段。
+- **实时看板推送**：业务侧只发布领域事件（入库成功、`online` 翻转、指令状态变更），由 `@TransactionalEventListener(AFTER_COMMIT, fallbackExecution=true)` 桥接到推送服务，保证「事务提交后才推、回滚不推」，且无事务场景照常执行；推送服务序列化一次后按会话权限与订阅过滤，投递到独立线程池，队列满丢弃计数而不回压业务线程；单会话用 `ConcurrentWebSocketSessionDecorator` 限制发送耗时与缓冲字节，超限即断开慢客户端。鉴权在握手拦截器（query token）或首帧 auth 完成，`AuthFilter` 对握手路径放行，主题按既有 `data:view`/`device:view`/`command:query` 权限裁剪，不新增权限种子。
 
 ## 已知限制与后续规划
 
@@ -674,7 +730,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - 死信存储已抽象为 `DeadLetterStore` 接口（记录模型 `DeadLetterRecord` + 原因分类 `DeadLetterErrorType`），主实现 `MysqlDeadLetterStore` 写 `device_data_dead_letter`，写表失败降级 `JsonlDeadLetterStore`；已提供分页检索、单条/批量人工重放与人工放弃接口，但**无自动定时重放**（需人工触发），降级到 JSONL 的死信也**暂无自动导回工具**，需人工处理；死信表暂无归档清理策略；
 - 入库语义为 at-least-once，但以 `(device_id, point_key, event_time)` 唯一索引实现幂等，MQTT 重投不会重复落库；`eventTime` 依赖驱动时钟，跨主机部署需保证驱动与平台时钟同步，且采集周期需大于时间精度（毫秒），同一设备点位同一毫秒内多次采集仍会合并为一条；
 - 入库质量校验设备/点位存在性与启用状态，并校验 `value` 非空、非有限数（`NaN/Infinity`）；仍**未校验数值合理性/范围**（点位表无 min/max 元数据，若按 `dataType` 反算又与"入库为工程值"语义冲突，暂后置）；校验发生在接收时刻，已入队数据不会因随后禁用而回溯丢弃；
-- 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）、死信重放集成测试（同键去重、重放成功 / 失败不新增死信行、额度耗尽熔断、终态不被复活、分页与权限）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库连接故障回队与批量降级的业务集成测试。
+- 已补充控制指令链路集成测试（`202` 受理、MQTT 下发与 ACK、重试 / 超时 / 迟到 ACK、鉴权与参数边界）、死信重放集成测试（同键去重、重放成功 / 失败不新增死信行、额度耗尽熔断、终态不被复活、分页与权限）、实时看板 WebSocket 测试（真实 socket 握手鉴权 401/403、首帧 auth 与超时关闭、按设备/主题订阅过滤、三类消息端到端推送，以及会话过滤、背压与慢客户端断开、推送队列丢弃、回滚不推、停机清理等单元测试）与驱动指令单元测试；Spring 上下文测试已通过 Testcontainers 自包含运行；已配置 GitHub Actions CI 自动运行两模块测试，但仍缺少覆盖入库连接故障回队与批量降级的业务集成测试。
+- **实时看板仅后端推送**：不含任何前端实现；推送为单实例进程内广播，平台多实例部署时各实例只推自己收到的数据，需客户端自行连接多实例或后续引入消息总线汇聚；断线期间的消息不补发（无离线消息队列），重连后需自行调用 REST 历史接口补齐；推送队列满或慢客户端超限时消息会被丢弃/断开，看板属尽力而为的实时视图，不作为数据完整性依据（以 `device_data` 为准）；
 
 后续规划：
 
@@ -693,7 +750,8 @@ curl "http://localhost:8080/api/devices/sim-01/data?pointKey=value&limit=10"
 - [x] 设备离线策略：可配置 `lenient`（等 ACK 超时）/ `strict`（离线快速拒绝）
 - [x] 设备状态变更历史：`device_status_history` 记录 `online` 翻转并提供分页查询（`sql/08_device_status_history.sql`）
 - [x] 设备在线 / 离线检测（心跳、MQTT 遗嘱消息）
-- [ ] 实时数据看板（WebSocket + ECharts）与阈值告警
+- [x] 实时看板 WebSocket 后端推送：`/ws/dashboard` 下发实时数据、设备状态翻转与指令状态，支持订阅过滤、双鉴权与背压保护
+- [ ] 看板前端（ECharts）与阈值告警
 - [x] 死信数据重放与管理接口：MySQL 死信表 + JSONL 降级、分页检索、人工单条/批量重放与放弃、重放次数熔断防循环（`sql/09_dead_letter.sql`）
 - [x] OpenAPI 3 接口文档（springdoc + Swagger UI，白名单可达）
 - [x] API 契约冻结：统一成功响应 `ApiResponse` + 错误体 `ApiError`、全列表接口分页 `PageResult`、指令查询权限 `command:query` 拆分
