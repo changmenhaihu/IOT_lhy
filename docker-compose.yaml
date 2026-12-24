@@ -27,8 +27,17 @@ services:
     container_name: my-redis
     ports:
       - "6380:6379"
+    restart: always
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
 
-    # 3. Modbus 模拟器 (使用 oitc/modbus-server 镜像)
+  # 3. Modbus 模拟器 (使用 oitc/modbus-server 镜像)
   modbus-sim:
     image: oitc/modbus-server:latest
     container_name: my-modbus-sim
@@ -38,3 +47,4 @@ services:
 
 volumes:
   mysql-data:
+  redis-data:
