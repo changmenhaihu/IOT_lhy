@@ -17,6 +17,9 @@ const store = useDashboardStore()
 const chartEl = ref<HTMLDivElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
+let chartTimer: ReturnType<typeof setTimeout> | null = null
+let chartDirty = false
+const CHART_REFRESH_INTERVAL_MS = 800
 
 const canViewDevice = hasPerm('device:view')
 const canViewData = hasPerm('data:view')
@@ -53,8 +56,16 @@ const seriesList = computed(() => {
   return Array.from(grouped.entries()).map(([name, data]) => ({ name, data }))
 })
 
+function cssVar(name: string, fallback: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+}
+
 function renderChart(): void {
   if (!chart) return
+  const muted = cssVar('--iot-muted', '#8fa3ba')
+  const border = cssVar('--iot-border', '#26384f')
+  const elevated = cssVar('--iot-elevated', '#18273b')
+  const text = cssVar('--iot-text', '#e6edf5')
   chart.setOption(
     {
       backgroundColor: 'transparent',
@@ -63,30 +74,37 @@ function renderChart(): void {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'cross' },
-        backgroundColor: '#18273b',
-        borderColor: '#26384f',
-        textStyle: { color: '#e6edf5', fontSize: 12 },
+        backgroundColor: elevated,
+        borderColor: border,
+        textStyle: { color: text, fontSize: 12 },
       },
       legend: {
         type: 'scroll',
         top: 4,
-        textStyle: { color: '#8fa3ba', fontSize: 11 },
-        pageTextStyle: { color: '#8fa3ba' },
+        textStyle: { color: muted, fontSize: 11 },
+        pageTextStyle: { color: muted },
       },
       xAxis: {
         type: 'time',
-        axisLine: { lineStyle: { color: '#26384f' } },
-        axisLabel: { color: '#8fa3ba', fontSize: 11, formatter: (v: number) => formatClock(v) },
+        axisLine: { lineStyle: { color: border } },
+        axisLabel: { color: muted, fontSize: 11, formatter: (v: number) => formatClock(v) },
         splitLine: { show: false },
       },
       yAxis: {
         type: 'value',
         scale: true,
         axisLine: { show: false },
-        axisLabel: { color: '#8fa3ba', fontSize: 11 },
-        splitLine: { lineStyle: { color: '#1c2b3f' } },
+        axisLabel: { color: muted, fontSize: 11 },
+        splitLine: { lineStyle: { color: border } },
       },
-      color: ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4', '#ef4444'],
+      color: [
+        cssVar('--iot-accent', '#3b82f6'),
+        cssVar('--iot-ok', '#22c55e'),
+        cssVar('--iot-warn', '#f59e0b'),
+        cssVar('--iot-danger', '#ef4444'),
+        cssVar('--iot-idle', '#64748b'),
+        '#06b6d4',
+      ],
       series: seriesList.value.map((s) => ({
         name: s.name,
         type: 'line',
@@ -98,6 +116,17 @@ function renderChart(): void {
     },
     true,
   )
+}
+
+function scheduleChartRender(): void {
+  chartDirty = true
+  if (chartTimer) return
+  chartTimer = setTimeout(() => {
+    chartTimer = null
+    if (!chartDirty) return
+    chartDirty = false
+    renderChart()
+  }, CHART_REFRESH_INTERVAL_MS)
 }
 
 async function refresh(): Promise<void> {
@@ -132,9 +161,14 @@ onMounted(() => {
   void refresh()
 })
 
-watch(() => store.trendPoints, renderChart, { flush: 'post' })
+watch(() => store.trendPoints, scheduleChartRender, { flush: 'post' })
 
 onBeforeUnmount(() => {
+  if (chartTimer) {
+    clearTimeout(chartTimer)
+    chartTimer = null
+  }
+  chartDirty = false
   resizeObserver?.disconnect()
   resizeObserver = null
   chart?.dispose()
@@ -186,7 +220,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="canViewDevice" class="iot-panel kpi-card">
         <div class="kpi-label">离线设备数</div>
-        <div class="kpi-value mono kpi-danger">{{ store.offlineCount }}</div>
+        <div class="kpi-value mono kpi-idle">{{ store.offlineCount }}</div>
         <div class="kpi-note">设备列表 online=false</div>
       </div>
       <div class="iot-panel kpi-card">
@@ -406,5 +440,23 @@ onBeforeUnmount(() => {
 
 .command-panel {
   min-height: 238px;
+}
+
+@media (max-width: 1200px) {
+  .kpi-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .device-select {
+    width: 180px;
+  }
 }
 </style>

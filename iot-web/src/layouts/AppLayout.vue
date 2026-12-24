@@ -177,7 +177,7 @@ async function submitPassword(): Promise<void> {
 }
 
 .iot-aside {
-  background: #0e1928;
+  background: var(--iot-aside);
   border-right: 1px solid var(--iot-border);
   display: flex;
   flex-direction: column;
@@ -209,7 +209,7 @@ async function submitPassword(): Promise<void> {
   --el-menu-bg-color: transparent;
   --el-menu-text-color: var(--iot-muted);
   --el-menu-active-color: var(--iot-text);
-  --el-menu-hover-bg-color: #17263a;
+  --el-menu-hover-bg-color: var(--iot-menu-hover);
   --el-menu-sub-item-height: 36px;
   --el-menu-item-height: 40px;
 }

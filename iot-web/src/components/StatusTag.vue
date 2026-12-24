@@ -12,18 +12,22 @@ const props = withDefaults(
 
 type Tone = 'ok' | 'warn' | 'danger' | 'idle'
 
+// 工业风语义色：正常绿 / 告警黄橙 / 故障红 / 离线灰
 const TONE_MAP: Record<string, Tone> = {
   ONLINE: 'ok',
   SUCCESS: 'ok',
   RESOLVED: 'ok',
   CONNECTED: 'ok',
+  ENABLED: 'ok',
   PENDING: 'warn',
   SENT: 'warn',
   TIMEOUT: 'warn',
   RETRYING: 'warn',
-  OFFLINE: 'danger',
+  REPLAYING: 'warn',
   FAILED: 'danger',
+  ERROR: 'danger',
   ABANDONED: 'danger',
+  OFFLINE: 'idle',
   DISABLED: 'idle',
   CANCELLED: 'idle',
 }

@@ -42,6 +42,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const allowedTopics = ref<DashboardTopicCode[]>([])
 
   let wsClient: DashboardWsClient | null = null
+  let lastWsState: DashboardConnectionState = 'disconnected'
 
   const onlineCount = computed(() => devices.value.filter((d) => d.online === true).length)
   const offlineCount = computed(() => devices.value.filter((d) => d.online === false).length)
@@ -138,6 +139,13 @@ export const useDashboardStore = defineStore('dashboard', () => {
       onStateChange: (state, retry) => {
         wsState.value = state
         wsRetryAttempt.value = retry
+        // 断线重连成功后用 REST 快照补齐断线期间的数据；首次连接由页面 refresh() 负责
+        if (state === 'connected' && lastWsState !== 'connected' && retry > 0) {
+          void loadSnapshot().catch(() => {
+            // Axios 拦截器已统一提示，保留现有实时数据
+          })
+        }
+        lastWsState = state
       },
       onMessage: (message) => handleWsMessage(message),
       onAuthExpired: (reason) => {
@@ -158,6 +166,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     wsState.value = 'disconnected'
     wsRetryAttempt.value = 0
     allowedTopics.value = []
+    lastWsState = 'disconnected'
   }
 
   function reset(): void {

@@ -1,8 +1,10 @@
 :root,
 html.dark {
   --iot-bg: #0b1320;
+  --iot-aside: #0e1928;
   --iot-panel: #121e2e;
   --iot-elevated: #18273b;
+  --iot-menu-hover: #17263a;
   --iot-border: #26384f;
   --iot-text: #e6edf5;
   --iot-muted: #8fa3ba;
@@ -114,4 +116,26 @@ body,
 ::-webkit-scrollbar-thumb {
   background: var(--iot-border);
   border-radius: 4px;
+}
+
+/* 桌面 1440/1920 优先，窄屏收缩侧栏与间距避免横向溢出 */
+@media (max-width: 1200px) {
+  .toolbar-input {
+    width: 140px;
+  }
+}
+
+@media (max-width: 960px) {
+  .iot-aside {
+    width: 176px !important;
+  }
+  .brand-text {
+    font-size: 12px;
+  }
+  .iot-content {
+    padding: 10px;
+  }
+  .toolbar-input {
+    width: 120px;
+  }
 }

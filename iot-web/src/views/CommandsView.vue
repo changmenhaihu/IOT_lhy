@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { commandsApi } from '@/api/commands'
+import { managementApi } from '@/api/management'
 import { usePagedTable } from '@/composables/usePagedTable'
 import { hasPerm } from '@/utils/perm'
 import { formatTime, formatValue } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
-import type { CommandStatusResponse } from '@/types/dashboard'
+import type { CommandStatusResponse, Device } from '@/types/dashboard'
+import type { DevicePoint } from '@/types/management'
 
 const canExecute = hasPerm('control:execute')
 const filters = reactive({ deviceId: '', status: '' })
@@ -14,6 +16,13 @@ const detailVisible = ref(false)
 const detail = ref<CommandStatusResponse | null>(null)
 
 const commandStatuses = ['SENT', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CANCELLED']
+
+const sendDialogVisible = ref(false)
+const sendLoading = ref(false)
+const sending = ref(false)
+const deviceOptions = ref<Device[]>([])
+const pointOptions = ref<DevicePoint[]>([])
+const sendForm = reactive({ deviceId: '', pointKey: '', value: '' })
 
 const commands = usePagedTable((page, size) =>
   commandsApi.list({
@@ -26,6 +35,63 @@ const commands = usePagedTable((page, size) =>
 
 function reload(): void {
   void commands.load(true)
+}
+
+async function loadDeviceOptions(): Promise<void> {
+  sendLoading.value = true
+  try {
+    const res = await managementApi.listDevices(1, 100)
+    deviceOptions.value = res.records.filter((d) => d.enabled !== false)
+  } finally {
+    sendLoading.value = false
+  }
+}
+
+async function loadPointOptions(deviceId: string): Promise<void> {
+  pointOptions.value = []
+  sendForm.pointKey = ''
+  if (!deviceId) return
+  sendLoading.value = true
+  try {
+    const res = await managementApi.listPoints(deviceId, 1, 100)
+    pointOptions.value = res.records.filter((p) => p.writable === true && p.enabled !== false)
+  } finally {
+    sendLoading.value = false
+  }
+}
+
+watch(() => sendForm.deviceId, (deviceId) => {
+  void loadPointOptions(deviceId)
+})
+
+async function openSend(): Promise<void> {
+  sendForm.deviceId = ''
+  sendForm.pointKey = ''
+  sendForm.value = ''
+  pointOptions.value = []
+  sendDialogVisible.value = true
+  await loadDeviceOptions()
+}
+
+async function submitSend(): Promise<void> {
+  if (!sendForm.deviceId || !sendForm.pointKey) {
+    ElMessage.warning('请选择设备与可写点位')
+    return
+  }
+  const raw = sendForm.value.trim()
+  if (!/^-?\d+(\.\d+)?$/.test(raw)) {
+    ElMessage.warning('目标值需为数字（支持负数与小数）')
+    return
+  }
+  sending.value = true
+  try {
+    const res = await managementApi.sendCommand(sendForm.deviceId, sendForm.pointKey, { value: Number(raw) })
+    ElMessage.success(`控制指令已受理：${res.commandId}（${res.status}）`)
+    sendDialogVisible.value = false
+    await commands.load(true)
+  } finally {
+    sending.value = false
+  }
 }
 
 function openDetail(row: CommandStatusResponse): void {
@@ -70,6 +136,7 @@ async function retry(row: CommandStatusResponse): Promise<void> {
       <div class="toolbar-right">
         <span class="muted">仅 SENT 可取消；FAILED / TIMEOUT / CANCELLED 可人工重试</span>
         <el-button size="small" :loading="commands.loading.value" @click="commands.load()">刷新</el-button>
+        <el-button v-if="canExecute" type="primary" size="small" @click="openSend">下发指令</el-button>
       </div>
     </div>
 
@@ -107,6 +174,56 @@ async function retry(row: CommandStatusResponse): Promise<void> {
       </div>
     </div>
 
+    <el-dialog v-model="sendDialogVisible" title="下发控制指令" width="480px">
+      <el-form label-width="82px" size="small">
+        <el-form-item label="设备" required>
+          <el-select
+            v-model="sendForm.deviceId"
+            filterable
+            clearable
+            placeholder="选择已启用设备"
+            :loading="sendLoading"
+            class="full-width"
+          >
+            <el-option
+              v-for="d in deviceOptions"
+              :key="d.deviceId"
+              :label="`${d.deviceId} · ${d.deviceName || ''}${d.online ? '' : '（离线）'}`"
+              :value="d.deviceId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="可写点位" required>
+          <el-select
+            v-model="sendForm.pointKey"
+            filterable
+            clearable
+            placeholder="先选择设备"
+            :loading="sendLoading"
+            :disabled="!sendForm.deviceId"
+            class="full-width"
+          >
+            <el-option
+              v-for="p in pointOptions"
+              :key="p.pointKey"
+              :label="`${p.pointKey} · ${p.pointName}${p.unit ? ` (${p.unit})` : ''}`"
+              :value="p.pointKey"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目标值" required>
+          <el-input v-model="sendForm.value" placeholder="输入数字，支持负数与小数" @keyup.enter="submitSend" />
+        </el-form-item>
+      </el-form>
+      <p class="muted detail-note">
+        后端按 202 受理，随后经 MQTT 下发并等待 ACK；会校验设备启用、离线策略、点位可写与启用、采集任务覆盖及值范围，冲突时返回 409。
+      </p>
+      <template #footer>
+        <el-button size="small" @click="sendDialogVisible = false">取消</el-button>
+        <el-button type="primary" size="small" :loading="sending" @click="submitSend">确认下发</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="detailVisible" title="指令详情" width="520px">
       <el-descriptions v-if="detail" :column="2" border size="small">
         <el-descriptions-item label="指令 ID" :span="2"><span class="mono">{{ detail.commandId }}</span></el-descriptions-item>
@@ -134,5 +251,9 @@ async function retry(row: CommandStatusResponse): Promise<void> {
 .detail-note {
   margin: 12px 0 0;
   font-size: 11px;
+}
+
+.full-width {
+  width: 100%;
 }
 </style>
