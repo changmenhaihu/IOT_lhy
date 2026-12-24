@@ -1,0 +1,117 @@
+:root,
+html.dark {
+  --iot-bg: #0b1320;
+  --iot-panel: #121e2e;
+  --iot-elevated: #18273b;
+  --iot-border: #26384f;
+  --iot-text: #e6edf5;
+  --iot-muted: #8fa3ba;
+  --iot-accent: #3b82f6;
+  --iot-ok: #22c55e;
+  --iot-warn: #f59e0b;
+  --iot-danger: #ef4444;
+  --iot-idle: #64748b;
+  --iot-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  --el-color-primary: #3b82f6;
+  --el-bg-color: #121e2e;
+  --el-bg-color-page: #0b1320;
+  --el-bg-color-overlay: #18273b;
+  --el-text-color-primary: #e6edf5;
+  --el-text-color-regular: #c6d4e4;
+  --el-text-color-secondary: #8fa3ba;
+  --el-border-color: #26384f;
+  --el-border-color-light: #223349;
+  --el-border-color-lighter: #1c2b3f;
+  --el-fill-color-blank: #121e2e;
+  --el-fill-color-light: #18273b;
+  --el-fill-color: #1b2c42;
+  --el-mask-color: rgba(4, 10, 18, 0.72);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  background: var(--iot-bg);
+  color: var(--iot-text);
+  font-family: 'Inter', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  font-size: 13px;
+}
+
+.mono {
+  font-family: var(--iot-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.iot-panel {
+  background: var(--iot-panel);
+  border: 1px solid var(--iot-border);
+  border-radius: 6px;
+}
+
+.iot-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--iot-border);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--iot-text);
+}
+
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tone-ok {
+  color: var(--iot-ok);
+  background: rgba(34, 197, 94, 0.1);
+}
+.tone-warn {
+  color: var(--iot-warn);
+  background: rgba(245, 158, 11, 0.1);
+}
+.tone-danger {
+  color: var(--iot-danger);
+  background: rgba(239, 68, 68, 0.1);
+}
+.tone-idle {
+  color: var(--iot-idle);
+  background: rgba(100, 116, 139, 0.12);
+}
+
+/* 状态点始终使用纯色，避免被 tone-* 的半透明底色覆盖 */
+.status-dot {
+  background: currentColor;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--iot-border);
+  border-radius: 4px;
+}

@@ -15,3 +15,8 @@
 
 # 忽略死信数据文件
 **/data/dead-letter/
+
+# 忽略前端依赖、构建产物与本地环境变量
+iot-web/node_modules/
+iot-web/dist/
+iot-web/.env.local
