@@ -1,6 +1,6 @@
 # iot-web — 工业物联网管理后台与实时看板
 
-基于 Vite + Vue 3 + TypeScript 的纯前端工程，对接 `iot-platform` Spring Boot 后端，不嵌入任何后端工程。当前为**阶段 2（实时看板 REST 快照 + ECharts + WebSocket 指数退避重连）**。
+基于 Vite + Vue 3 + TypeScript 的纯前端工程，对接 `iot-platform` Spring Boot 后端，不嵌入任何后端工程。当前已完成**阶段 2（实时看板 REST 快照 + ECharts + WebSocket 指数退避重连）**与**阶段 3/4（设备管理、指令中心、死信管理、审计日志、用户与角色权限）**，全部占位页已替换为真实页面。
 
 ## 本地启动
 
@@ -53,23 +53,37 @@ npm run build                # vue-tsc --noEmit && vite build
 4. 指令无 attempt 历史明细接口，仅展示 `attempt/maxAttempts` 当前值。
 5. 实时趋势 ECharts 数据源 = 选中设备 `GET /api/devices/{deviceId}/data?limit=100` 历史点 + WS `data` 增量，按 `deviceId|pointKey|timestamp` 去重，最多保留 300 点；无数据时明确提示，不生成模拟曲线。
 
+## 阶段 3/4 页面口径（不改后端）
+
+| 路由 | 页面 | 关键能力 |
+|---|---|---|
+| `/devices` | 设备管理 | 设备分页 CRUD、级联/非级联删除（删除弹窗双按钮）、详情抽屉含点位/采集任务/状态历史/最近数据；可写点位支持下发控制（202 受理） |
+| `/commands` | 指令中心 | 按 `deviceId` / `status` 分页筛选、详情、取消（仅 `SENT`）、人工重试（仅 `FAILED/TIMEOUT/CANCELLED`，新建指令） |
+| `/dead-letters` | 死信管理 | 按 `deviceId` / `errorType` / `status` 分页筛选、单条重放/放弃、按筛选批量重放（≤50）并展示汇总 |
+| `/audit/logs` | 审计日志 | 按 `userId` / `module` / `isSuccess` 分页筛选，展开查看请求参数与响应结果 |
+| `/system/users` | 用户管理 | 用户分页 CRUD、分配角色（全量覆盖，预选当前 `roleIds`） |
+| `/system/roles` | 角色权限 | 角色 CRUD、权限项 CRUD、分配权限（全量覆盖） |
+
 ## 已识别的后端契约差异（待确认，不改后端）
 
 1. 设备列表仅 `page/size`，无服务端关键字搜索；点位/任务按 `deviceId` 分页。
 2. 指令无 attempt 历史明细接口，仅 `attempt/maxAttempts` 当前值。
+3. 后端无按角色查询已分配权限的接口，角色权限分配为全量覆盖：弹窗中已显式警示需勾选该角色应拥有的全部权限。
+4. `GET /api/collector/config` 快照接口暂未在前端页面展示，拦截器已保留免解包处理。
 
 ## 目录结构
 
 ```text
 src/
-├── api/        # 后端接口封装（auth、dashboard，全部 TypeScript 类型化）
-├── ws/         # 原生 WebSocket 客户端（指数退避重连、心跳、过滤）
-├── stores/     # Pinia 状态（auth、dashboard）
-├── router/     # 路由表与权限守卫
-├── views/      # 页面
-├── layouts/    # 工业风控制台布局
-├── components/ # 通用组件（StatusTag 状态灯/标签）
-├── types/      # 契约类型
-├── styles/     # SCSS 主题变量与工业风样式
-└── utils/      # Axios 拦截器、权限函数与指令
+├── api/         # 后端接口封装（auth、dashboard、management、commands、deadletters、system）
+├── ws/          # 原生 WebSocket 客户端（指数退避重连、心跳、过滤）
+├── stores/      # Pinia 状态（auth、dashboard）
+├── composables/ # usePagedTable 统一分页表格状态
+├── router/      # 路由表与权限守卫
+├── views/       # 页面（看板 + 6 个管理页 + 登录/403）
+├── layouts/     # 工业风控制台布局
+├── components/  # 通用组件（StatusTag 状态灯/标签）
+├── types/       # 契约类型（api、dashboard、management、system）
+├── styles/      # SCSS 主题变量、工业风样式与页面共用样式
+└── utils/       # Axios 拦截器、权限函数与指令、格式化
 ```

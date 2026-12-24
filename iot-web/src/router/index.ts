@@ -39,37 +39,37 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'devices',
         name: 'devices',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/DevicesView.vue'),
         meta: { title: '设备管理', group: '监控中心', icon: 'Cpu', perm: 'device:view' },
       },
       {
         path: 'commands',
         name: 'commands',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/CommandsView.vue'),
         meta: { title: '指令中心', group: '运维中心', icon: 'Promotion', perm: 'command:query' },
       },
       {
         path: 'dead-letters',
         name: 'dead-letters',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/DeadLettersView.vue'),
         meta: { title: '死信管理', group: '运维中心', icon: 'Warning', perm: 'deadletter:view' },
       },
       {
         path: 'audit/logs',
         name: 'audit-logs',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/AuditLogsView.vue'),
         meta: { title: '审计日志', group: '系统管理', icon: 'Document', perm: 'log:view' },
       },
       {
         path: 'system/users',
         name: 'system-users',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/UsersView.vue'),
         meta: { title: '用户管理', group: '系统管理', icon: 'User', perm: 'user:view' },
       },
       {
         path: 'system/roles',
         name: 'system-roles',
-        component: () => import('@/views/PlaceholderView.vue'),
+        component: () => import('@/views/RolesView.vue'),
         meta: { title: '角色权限', group: '系统管理', icon: 'Lock', perm: 'role:view' },
       },
       {
